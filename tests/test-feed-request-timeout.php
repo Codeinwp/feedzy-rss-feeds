@@ -7,6 +7,11 @@
 class Test_Feed_Request_Timeout extends WP_UnitTestCase {
 
 	/**
+	 * Public address, so redirect validation needs no DNS lookup.
+	 */
+	const REDIRECT_URL = 'https://93.184.216.34/feedzy-timeout/next';
+
+	/**
 	 * Timeout sent per requested URL.
 	 *
 	 * @var array<string, float>
@@ -54,6 +59,7 @@ class Test_Feed_Request_Timeout extends WP_UnitTestCase {
 		remove_filter( 'feedzy_feed_fetch_time_budget', array( $this, 'time_budget' ) );
 		remove_filter( 'wp_doing_cron', '__return_true' );
 		unset( $GLOBALS['current_screen'] );
+		Feedzy_Rss_Feeds::instance()->get_admin()->post_http_teardown( self::REDIRECT_URL );
 
 		parent::tear_down();
 	}
@@ -195,5 +201,56 @@ class Test_Feed_Request_Timeout extends WP_UnitTestCase {
 		wp_remote_get( $other_url, array( 'timeout' => 7 ) );
 
 		$this->assertSame( 7.0, $this->sent_timeouts[ $other_url ] );
+	}
+
+	/**
+	 * Fire the redirect hook of a feed request, as Requests does before following a redirect.
+	 *
+	 * @return float The timeout the redirect hop will use.
+	 */
+	private function follow_redirect(): float {
+		Feedzy_Rss_Feeds::instance()->get_admin()->pre_http_setup( self::REDIRECT_URL );
+
+		$location = self::REDIRECT_URL;
+		$headers  = array();
+		$data     = array();
+		$options  = array( 'timeout' => 10.0 );
+		do_action_ref_array( 'requests-requests.before_redirect', array( &$location, &$headers, &$data, &$options, null ) );
+
+		return (float) $options['timeout'];
+	}
+
+	/**
+	 * Test a page-view redirect hop waits at most what is left of the budget.
+	 */
+	public function test_page_view_redirect_waits_at_most_remaining_budget(): void {
+		$this->time_budget = 2.0;
+
+		$timeout = $this->follow_redirect();
+
+		$this->assertGreaterThan( 0.0, $timeout );
+		$this->assertLessThanOrEqual( 2.0, $timeout );
+	}
+
+	/**
+	 * Test a page-view redirect hop is not followed once the budget is spent.
+	 */
+	public function test_page_view_redirect_with_spent_budget_is_not_followed(): void {
+		$this->time_budget = 0.0;
+
+		$this->expectException( \WpOrg\Requests\Exception::class );
+		$this->expectExceptionMessage( 'An error occurred while fetching the feed.' );
+
+		$this->follow_redirect();
+	}
+
+	/**
+	 * Test an import redirect hop keeps its own timeout.
+	 */
+	public function test_import_redirect_ignores_time_budget(): void {
+		$this->time_budget = 0.0;
+		add_filter( 'wp_doing_cron', '__return_true' );
+
+		$this->assertSame( 10.0, $this->follow_redirect() );
 	}
 }

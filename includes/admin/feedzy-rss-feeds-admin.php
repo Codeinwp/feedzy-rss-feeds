@@ -1703,7 +1703,7 @@ class Feedzy_Rss_Feeds_Admin extends Feedzy_Rss_Feeds_Admin_Abstract {
 	/**
 	 * Set up the HTTP parameters/headers.
 	 *
-	 * @param string $url The URl.
+	 * @param string|string[] $url The feed URL or URLs.
 	 *
 	 * @access  public
 	 */
@@ -1718,10 +1718,16 @@ class Feedzy_Rss_Feeds_Admin extends Feedzy_Rss_Feeds_Admin_Abstract {
 		$this->fetch_deadline = 0.0;
 		$this->pinned_resolve = array();
 
-		// One budget for every request of a page-view fetch: all feeds, retries and recovery.
 		if ( ! ( wp_doing_cron() || is_admin() || ( defined( 'WP_CLI' ) && WP_CLI ) ) ) {
+			/**
+			 * Filters how long a page-view feed fetch may take, across all its feeds, retries and redirects.
+			 *
+			 * @param int|float       $budget Seconds a page-view feed fetch may take. Default 15.
+			 * @param string|string[] $url    Feed URL or URLs being fetched.
+			 */
 			$this->fetch_deadline = microtime( true ) + (float) apply_filters( 'feedzy_feed_fetch_time_budget', 15, $url );
 			add_filter( 'pre_http_request', array( $this, 'stop_request_over_budget' ), 9, 1 );
+			add_action( 'requests-requests.before_redirect', array( $this, 'cap_redirect_to_budget' ), 9, 4 );
 		}
 
 		// Validate the request URL and any redirects to ensure they are publicly routable.
@@ -1739,7 +1745,7 @@ class Feedzy_Rss_Feeds_Admin extends Feedzy_Rss_Feeds_Admin_Abstract {
 	 * @return false|array<string, mixed>|WP_Error
 	 */
 	public function stop_request_over_budget( $preempt ) {
-		if ( false !== $preempt || microtime( true ) < $this->fetch_deadline ) {
+		if ( false !== $preempt || $this->remaining_budget() > 0 ) {
 			return $preempt;
 		}
 
@@ -1747,6 +1753,38 @@ class Feedzy_Rss_Feeds_Admin extends Feedzy_Rss_Feeds_Admin_Abstract {
 			'feedzy_fetch_time_budget',
 			__( 'An error occurred while fetching the feed.', 'feedzy-rss-feeds' )
 		);
+	}
+
+	/**
+	 * Keeps a redirect hop of a page-view feed request within the fetch's time budget,
+	 * since Requests follows redirects with the first hop's timeout.
+	 *
+	 * @param string                      $location Redirect destination.
+	 * @param array<string, string>       $headers  Request headers.
+	 * @param array<string, mixed>|string $data     Request body.
+	 * @param array<string, mixed>        $options  Requests options; the hop's timeout is capped to the remaining budget.
+	 *
+	 * @return void
+	 *
+	 * @throws \WpOrg\Requests\Exception When the budget is spent (WP 6.2+).
+	 * @throws \Requests_Exception When the budget is spent (WP < 6.2).
+	 */
+	public function cap_redirect_to_budget( $location, $headers, $data, &$options ) {
+		$remaining = $this->remaining_budget();
+		if ( $remaining <= 0 ) {
+			$this->abort_request( __( 'An error occurred while fetching the feed.', 'feedzy-rss-feeds' ), 'feedzy.fetch_time_budget' );
+		}
+
+		$options['timeout'] = min( (float) $options['timeout'], $remaining );
+	}
+
+	/**
+	 * Seconds left of the page-view fetch budget; negative once it is spent.
+	 *
+	 * @return float
+	 */
+	private function remaining_budget() {
+		return $this->fetch_deadline - microtime( true );
 	}
 
 	/**
@@ -1780,26 +1818,36 @@ class Feedzy_Rss_Feeds_Admin extends Feedzy_Rss_Feeds_Admin_Abstract {
 	 * @return void
 	 *
 	 * @throws \WpOrg\Requests\Exception When the redirect target is not safe (WP 6.2+).
-	 * @throws \Exception When the redirect target is not safe (WP < 6.2).
+	 * @throws \Requests_Exception When the redirect target is not safe (WP < 6.2).
 	 */
 	public function validate_redirect( $location ) {
 		if ( $this->is_safe_url( $location ) ) {
 			return;
 		}
 
+		$this->abort_request( __( 'Invalid feed URL.', 'feedzy-rss-feeds' ), 'feedzy.unsafe_redirect' );
+	}
+
+	/**
+	 * Aborts the current Requests call from one of its hooks.
+	 *
+	 * @param string $message Error message.
+	 * @param string $type    Requests error type.
+	 *
+	 * @return never
+	 *
+	 * @throws \WpOrg\Requests\Exception Always (WP 6.2+).
+	 * @throws \Requests_Exception Always (WP < 6.2).
+	 */
+	private function abort_request( $message, $type ) {
 		// The Requests library does not provide a way to abort a request with a WP_Error,
 		// so we throw an exception instead. WP < 6.2 bundles the pre-namespace Requests
 		// library, where this class is `Requests_Exception` instead.
 		if ( class_exists( '\WpOrg\Requests\Exception' ) ) {
-			throw new \WpOrg\Requests\Exception(
-				esc_html__( 'Invalid feed URL.', 'feedzy-rss-feeds' ),
-				'feedzy.unsafe_redirect'
-			);
+			throw new \WpOrg\Requests\Exception( esc_html( $message ), esc_html( $type ) );
 		}
 
-		throw new \Exception(
-			esc_html__( 'Invalid feed URL.', 'feedzy-rss-feeds' )
-		);
+		throw new \Requests_Exception( esc_html( $message ), esc_html( $type ) );
 	}
 
 	/**
@@ -2056,7 +2104,7 @@ class Feedzy_Rss_Feeds_Admin extends Feedzy_Rss_Feeds_Admin_Abstract {
 		if ( 0.0 === $this->fetch_deadline ) {
 			$args['timeout'] = 300; // phpcs:ignore WordPressVIPMinimum.Performance.RemoteRequestTimeout.timeout_timeout
 		} else {
-			$args['timeout'] = min( (float) $args['timeout'], max( 0.0, $this->fetch_deadline - microtime( true ) ) );
+			$args['timeout'] = min( (float) $args['timeout'], max( 0.0, $this->remaining_budget() ) );
 		}
 
 		return $args;
@@ -2127,6 +2175,7 @@ class Feedzy_Rss_Feeds_Admin extends Feedzy_Rss_Feeds_Admin_Abstract {
 		remove_action( 'requests-requests.before_redirect', array( $this, 'validate_redirect' ) );
 		remove_action( 'http_api_curl', array( $this, 'pin_curl_resolve' ), 10 );
 		remove_filter( 'pre_http_request', array( $this, 'stop_request_over_budget' ), 9 );
+		remove_action( 'requests-requests.before_redirect', array( $this, 'cap_redirect_to_budget' ), 9 );
 		$this->fetching_feed  = false;
 		$this->pinned_resolve = array();
 	}
