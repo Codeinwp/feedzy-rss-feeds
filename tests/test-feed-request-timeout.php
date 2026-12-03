@@ -253,4 +253,89 @@ class Test_Feed_Request_Timeout extends WP_UnitTestCase {
 
 		$this->assertSame( 10.0, $this->follow_redirect() );
 	}
+
+	/**
+	 * Start a page-view fetch and hand a cURL transfer to a local server that accepts but never answers.
+	 *
+	 * @param float $validation_time Seconds URL validation takes before the transfer is sent.
+	 *
+	 * @return float Seconds the transfer waited.
+	 */
+	private function send_to_silent_server( float $validation_time = 0.0 ): float {
+		Feedzy_Rss_Feeds::instance()->get_admin()->pre_http_setup( self::REDIRECT_URL );
+
+		return $this->transfer_to_silent_server( $validation_time );
+	}
+
+	/**
+	 * Hand a cURL transfer of the active fetch to a local server that accepts but never answers.
+	 *
+	 * @param float $validation_time Seconds URL validation takes before the transfer is sent.
+	 *
+	 * @return float Seconds the transfer waited.
+	 */
+	private function transfer_to_silent_server( float $validation_time ): float {
+		$server = stream_socket_server( 'tcp://127.0.0.1:0' );
+		$url    = 'http://' . stream_socket_get_name( $server, false ) . '/feed';
+		$handle = curl_init( $url );
+		curl_setopt( $handle, CURLOPT_RETURNTRANSFER, true );
+		curl_setopt( $handle, CURLOPT_TIMEOUT, 10 );
+
+		usleep( (int) ( $validation_time * 1000000 ) );
+
+		$start = microtime( true );
+		try {
+			do_action_ref_array( 'http_api_curl', array( &$handle, array(), $url ) );
+			curl_exec( $handle );
+		} finally {
+			curl_close( $handle );
+			fclose( $server );
+		}
+
+		return microtime( true ) - $start;
+	}
+
+	/**
+	 * Test a page-view transfer waits at most what is left of the budget, not the timeout Requests set.
+	 */
+	public function test_page_view_transfer_waits_at_most_remaining_budget(): void {
+		$this->time_budget = 0.5;
+
+		$this->assertLessThan( 2.0, $this->send_to_silent_server() );
+	}
+
+	/**
+	 * Test a page-view transfer is not sent when URL validation used up the budget.
+	 */
+	public function test_page_view_transfer_is_not_sent_after_validation_spends_budget(): void {
+		$this->time_budget = 0.2;
+
+		$this->expectException( \WpOrg\Requests\Exception::class );
+		$this->expectExceptionMessage( 'An error occurred while fetching the feed.' );
+
+		$this->send_to_silent_server( 0.3 );
+	}
+
+	/**
+	 * Test a redirect hop is not sent when validating its location used up the budget.
+	 */
+	public function test_page_view_redirect_is_not_sent_after_validation_spends_budget(): void {
+		$this->time_budget = 0.5;
+		$this->follow_redirect();
+
+		$this->expectException( \WpOrg\Requests\Exception::class );
+		$this->expectExceptionMessage( 'An error occurred while fetching the feed.' );
+
+		$this->transfer_to_silent_server( 0.6 );
+	}
+
+	/**
+	 * Test an import transfer keeps the timeout Requests set.
+	 */
+	public function test_import_transfer_ignores_time_budget(): void {
+		$this->time_budget = 0.0;
+		add_filter( 'wp_doing_cron', '__return_true' );
+
+		$this->assertGreaterThan( 9.0, $this->send_to_silent_server() );
+	}
 }

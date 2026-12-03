@@ -1728,6 +1728,7 @@ class Feedzy_Rss_Feeds_Admin extends Feedzy_Rss_Feeds_Admin_Abstract {
 			$this->fetch_deadline = microtime( true ) + (float) apply_filters( 'feedzy_feed_fetch_time_budget', 15, $url );
 			add_filter( 'pre_http_request', array( $this, 'stop_request_over_budget' ), 9, 1 );
 			add_action( 'requests-requests.before_redirect', array( $this, 'cap_redirect_to_budget' ), 9, 4 );
+			add_action( 'http_api_curl', array( $this, 'cap_transfer_to_budget' ), 9, 1 );
 		}
 
 		// Validate the request URL and any redirects to ensure they are publicly routable.
@@ -1779,12 +1780,42 @@ class Feedzy_Rss_Feeds_Admin extends Feedzy_Rss_Feeds_Admin_Abstract {
 	}
 
 	/**
+	 * Gives a page-view cURL transfer only the budget left once URL validation, including its DNS lookups, is done.
+	 *
+	 * @param resource $handle The cURL handle about to be sent.
+	 *
+	 * @return void
+	 *
+	 * @throws \WpOrg\Requests\Exception When the budget is spent (WP 6.2+).
+	 * @throws \Requests_Exception When the budget is spent (WP < 6.2).
+	 */
+	public function cap_transfer_to_budget( $handle ) {
+		$remaining = $this->remaining_budget();
+		if ( $remaining <= 0 ) {
+			$this->abort_request( __( 'An error occurred while fetching the feed.', 'feedzy-rss-feeds' ), 'feedzy.fetch_time_budget' );
+		}
+
+		// Replaces the timeout Requests set, which it never lowers below one second.
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.curl_curl_setopt
+		curl_setopt( $handle, CURLOPT_TIMEOUT_MS, (int) ceil( $remaining * 1000 ) );
+	}
+
+	/**
 	 * Seconds left of the page-view fetch budget; negative once it is spent.
 	 *
 	 * @return float
 	 */
 	private function remaining_budget() {
 		return $this->fetch_deadline - microtime( true );
+	}
+
+	/**
+	 * Whether a page-view fetch has used up its budget; imports have none.
+	 *
+	 * @return bool
+	 */
+	private function budget_spent() {
+		return 0.0 !== $this->fetch_deadline && $this->remaining_budget() <= 0;
 	}
 
 	/**
@@ -1972,6 +2003,11 @@ class Feedzy_Rss_Feeds_Admin extends Feedzy_Rss_Feeds_Admin_Abstract {
 				}
 			}
 
+			// Out of budget: report no address, so the URL fails validation instead of passing on a partial answer.
+			if ( $this->budget_spent() ) {
+				return array();
+			}
+
 			// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
 			$aaaa_records = @dns_get_record( $host, DNS_AAAA );
 			if ( is_array( $aaaa_records ) ) {
@@ -1983,7 +2019,7 @@ class Feedzy_Rss_Feeds_Admin extends Feedzy_Rss_Feeds_Admin_Abstract {
 			}
 		}
 
-		if ( empty( $ips ) && function_exists( 'gethostbyname' ) ) {
+		if ( empty( $ips ) && function_exists( 'gethostbyname' ) && ! $this->budget_spent() ) {
 			$fallback = gethostbyname( $host );
 			if ( $fallback !== $host ) {
 				$ips[] = $fallback;
@@ -2176,6 +2212,7 @@ class Feedzy_Rss_Feeds_Admin extends Feedzy_Rss_Feeds_Admin_Abstract {
 		remove_action( 'http_api_curl', array( $this, 'pin_curl_resolve' ), 10 );
 		remove_filter( 'pre_http_request', array( $this, 'stop_request_over_budget' ), 9 );
 		remove_action( 'requests-requests.before_redirect', array( $this, 'cap_redirect_to_budget' ), 9 );
+		remove_action( 'http_api_curl', array( $this, 'cap_transfer_to_budget' ), 9 );
 		$this->fetching_feed  = false;
 		$this->pinned_resolve = array();
 	}
