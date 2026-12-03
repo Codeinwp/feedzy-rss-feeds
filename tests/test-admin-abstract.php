@@ -802,4 +802,77 @@ class Test_Abstract_Admin extends WP_UnitTestCase {
 		$this->assertEquals( '', $result );
 	}
 
+
+	/**
+	 * A feed item with one entry, optionally carrying a media thumbnail.
+	 *
+	 * @param string $thumbnail Thumbnail URL, or '' for none.
+	 *
+	 * @return SimplePie_Item|\SimplePie\Item
+	 */
+	private function item_with_thumbnail( string $thumbnail ) {
+		$media = '' === $thumbnail ? '' : '<media:thumbnail url="' . $thumbnail . '" />';
+		$feed  = new SimplePie();
+		$feed->set_raw_data(
+			'<?xml version="1.0" encoding="UTF-8"?>
+			<rss version="2.0" xmlns:media="http://search.yahoo.com/mrss/">
+				<channel>
+					<title>Test Feed</title>
+					<item><title>Test Item</title>' . $media . '</item>
+				</channel>
+			</rss>'
+		);
+		$feed->init();
+
+		return $feed->get_items()[0];
+	}
+
+	/**
+	 * Render the thumbnail of an item for a shortcode, recording the feed URLs the default image filter receives.
+	 *
+	 * @param SimplePie_Item|\SimplePie\Item $item Feed item.
+	 *
+	 * @return array{thumbnail: string, feed_urls: list<string|string[]>}
+	 */
+	private function render_thumbnail( $item ): array {
+		$feed_urls = array();
+		$normalize = function ( $feeds ) use ( &$feed_urls ) {
+			$feed_urls[] = $feeds;
+			return $feeds;
+		};
+		add_filter( 'feedzy_get_feed_url', $normalize, 99 );
+
+		$thumbnail = $this->feedzy_abstract->feedzy_retrieve_image(
+			$item,
+			array(
+				'feeds'   => 'https://93.184.216.34/feed',
+				'default' => '',
+			)
+		);
+		remove_filter( 'feedzy_get_feed_url', $normalize, 99 );
+
+		return array(
+			'thumbnail' => $thumbnail,
+			'feed_urls' => $feed_urls,
+		);
+	}
+
+	/**
+	 * Test an item with its own image does not validate the shortcode's feed URLs, which costs a DNS lookup each.
+	 */
+	public function test_feedzy_retrieve_image_with_item_image_skips_feed_url_normalization(): void {
+		$result = $this->render_thumbnail( $this->item_with_thumbnail( 'https://example.com/thumb.jpg' ) );
+
+		$this->assertSame( 'https://example.com/thumb.jpg', $result['thumbnail'] );
+		$this->assertSame( array(), $result['feed_urls'] );
+	}
+
+	/**
+	 * Test an item without an image still gets the default image for the shortcode's normalized feed URLs.
+	 */
+	public function test_feedzy_retrieve_image_without_item_image_normalizes_feed_urls(): void {
+		$result = $this->render_thumbnail( $this->item_with_thumbnail( '' ) );
+
+		$this->assertCount( 1, $result['feed_urls'] );
+	}
 }
