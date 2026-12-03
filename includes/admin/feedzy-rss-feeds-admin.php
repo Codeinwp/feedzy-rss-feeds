@@ -57,6 +57,14 @@ class Feedzy_Rss_Feeds_Admin extends Feedzy_Rss_Feeds_Admin_Abstract {
 	private $pinned_resolve = array();
 
 	/**
+	 * Whether a feed is being fetched, between pre_http_setup() and post_http_teardown().
+	 *
+	 * @access   private
+	 * @var      bool $fetching_feed
+	 */
+	private $fetching_feed = false;
+
+	/**
 	 * Initialize the class and set its properties.
 	 *
 	 * @since   3.0.0
@@ -1698,6 +1706,7 @@ class Feedzy_Rss_Feeds_Admin extends Feedzy_Rss_Feeds_Admin_Abstract {
 		// phpcs:ignore WordPressVIPMinimum.Hooks.RestrictedHooks.http_request_args
 		add_filter( 'http_request_args', array( $this, 'http_request_args' ) );
 
+		$this->fetching_feed  = true;
 		$this->pinned_resolve = array();
 
 		// Validate the request URL and any redirects to ensure they are publicly routable.
@@ -2007,8 +2016,10 @@ class Feedzy_Rss_Feeds_Admin extends Feedzy_Rss_Feeds_Admin_Abstract {
 		$args['reject_unsafe_urls'] = false;
 		// allow SSLs to go through without certificate verification.
 		$args['sslverify'] = false;
-		// Set timeout. (Manual review: timeout is high for VIP).
-		$args['timeout'] = 300; // phpcs:ignore WordPressVIPMinimum.Performance.RemoteRequestTimeout.timeout_timeout
+		// Imports may wait on slow sources; page views keep the request's own timeout.
+		if ( $this->fetching_feed && ( wp_doing_cron() || is_admin() || ( defined( 'WP_CLI' ) && WP_CLI ) ) ) {
+			$args['timeout'] = 300; // phpcs:ignore WordPressVIPMinimum.Performance.RemoteRequestTimeout.timeout_timeout
+		}
 
 		return $args;
 	}
@@ -2077,6 +2088,7 @@ class Feedzy_Rss_Feeds_Admin extends Feedzy_Rss_Feeds_Admin_Abstract {
 		remove_filter( 'pre_http_request', array( $this, 'validate_unsafe_request' ), 10 );
 		remove_action( 'requests-requests.before_redirect', array( $this, 'validate_redirect' ) );
 		remove_action( 'http_api_curl', array( $this, 'pin_curl_resolve' ), 10 );
+		$this->fetching_feed  = false;
 		$this->pinned_resolve = array();
 	}
 
