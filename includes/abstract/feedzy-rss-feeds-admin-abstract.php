@@ -943,12 +943,6 @@ abstract class Feedzy_Rss_Feeds_Admin_Abstract {
 			$feed->strip_htmltags( false );
 		}
 
-		if ( isset( $_SERVER['HTTP_USER_AGENT'] ) ) {
-			// phpcs:ignore WordPressVIPMinimum.Variables.RestrictedVariables.cache_constraints___SERVER__HTTP_USER_AGENT__
-			$set_server_agent = sanitize_text_field( wp_unslash( $_SERVER['HTTP_USER_AGENT'] ) . $this->get_simplepie_useragent() );
-			$feed->set_useragent( apply_filters( 'http_headers_useragent', $set_server_agent, $feed_url ) );
-		}
-
 		try {
 			$feed->init();
 		} catch ( \Throwable $e ) {
@@ -1012,11 +1006,7 @@ abstract class Feedzy_Rss_Feeds_Admin_Abstract {
 				$feed_instance->strip_htmltags( false );
 			}
 
-			if ( isset( $_SERVER['HTTP_USER_AGENT'] ) ) {
-				// phpcs:ignore WordPressVIPMinimum.Variables.RestrictedVariables.cache_constraints___SERVER__HTTP_USER_AGENT__
-				$set_server_agent = sanitize_text_field( wp_unslash( $_SERVER['HTTP_USER_AGENT'] ) . $this->get_simplepie_useragent() );
-				$feed_instance->set_useragent( apply_filters( 'http_headers_useragent', $set_server_agent, $url ) );
-			}
+			$feed_instance->set_useragent( apply_filters( 'http_headers_useragent', $this->get_default_user_agent( $url ), $url ) );
 
 			try {
 				$feed_instance->init();
