@@ -40,6 +40,16 @@ class Test_Feed_Request_Timeout extends WP_UnitTestCase {
 
 		add_filter( 'pre_http_request', array( $this, 'capture_request' ), 10, 3 );
 		add_filter( 'feedzy_feed_fetch_time_budget', array( $this, 'time_budget' ) );
+		$this->reset_page_budget();
+	}
+
+	/**
+	 * Start each test as a new page view, with none of the shared fetch budget used.
+	 */
+	private function reset_page_budget(): void {
+		$used = new ReflectionProperty( Feedzy_Rss_Feeds_Admin::class, 'budget_used' );
+		$used->setAccessible( true );
+		$used->setValue( Feedzy_Rss_Feeds::instance()->get_admin(), 0.0 );
 	}
 
 	/**
@@ -60,6 +70,7 @@ class Test_Feed_Request_Timeout extends WP_UnitTestCase {
 		remove_filter( 'wp_doing_cron', '__return_true' );
 		unset( $GLOBALS['current_screen'] );
 		Feedzy_Rss_Feeds::instance()->get_admin()->post_http_teardown( self::REDIRECT_URL );
+		$this->reset_page_budget();
 
 		parent::tear_down();
 	}
@@ -393,5 +404,19 @@ class Test_Feed_Request_Timeout extends WP_UnitTestCase {
 		$this->expectExceptionMessage( 'An error occurred while fetching the feed.' );
 
 		do_action( 'requests-request.progress', '<item>', 5, false );
+	}
+
+	/**
+	 * Test the feed fetches of one page view share a budget: a later fetch gets only what earlier ones left.
+	 */
+	public function test_page_view_fetches_share_one_time_budget(): void {
+		$this->time_budget    = 1.5;
+		$this->response_delay = 1.0;
+		$this->fetch_uncached_feed();
+
+		$this->response_delay = 0.0;
+		$url                  = $this->fetch_uncached_feed();
+
+		$this->assertLessThanOrEqual( 0.5, $this->sent_timeouts[ $url ] );
 	}
 }
