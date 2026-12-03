@@ -252,7 +252,7 @@ abstract class Feedzy_Rss_Feeds_Admin_Abstract {
 				$final_msg .= '<small>(' . __( 'Only you are seeing this detailed error because you are the creator of this post. Other users will see the error message as below.', 'feedzy-rss-feeds' ) . ')</small>';
 			}
 			$final_msg .= '</p></div>';
-		} else {
+		} elseif ( function_exists( 'error_log' ) ) {
 			error_log( 'Feedzy RSS Feeds - related feed: ' . print_r( $feed_url, true ) . ' - Error message: ' . wp_strip_all_tags( $error_msg ) );
 		}
 		return wp_kses_post( $final_msg );

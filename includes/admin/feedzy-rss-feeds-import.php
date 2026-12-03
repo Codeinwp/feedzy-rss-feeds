@@ -1494,7 +1494,7 @@ class Feedzy_Rss_Feeds_Import {
 	private function run_now() {
 		check_ajax_referer( FEEDZY_BASEFILE, 'security' );
 
-		$job_id = filter_input( INPUT_POST, 'id', FILTER_SANITIZE_NUMBER_INT );
+		$job_id = filter_var( isset( $_POST['id'] ) ? wp_unslash( $_POST['id'] ) : '', FILTER_SANITIZE_NUMBER_INT );
 		$job    = $this->get_authorized_import( (int) $job_id );
 		if ( ! $job ) {
 			wp_send_json_error( array( 'msg' => __( 'You do not have permission to do this.', 'feedzy-rss-feeds' ) ), 403 );
@@ -1537,7 +1537,11 @@ class Feedzy_Rss_Feeds_Import {
 			}
 		}
 
-		$count = $this->run_job( $job, 100 );
+		try {
+			$count = $this->run_job( $job, 100 );
+		} catch ( \Throwable $e ) {
+			wp_send_json_error( array( 'msg' => $this->log_job_error( $job, $e ) ) );
+		}
 
 		$msg  = 0 < $count ? __( 'Successfully run!', 'feedzy-rss-feeds' ) : __( 'Nothing imported!', 'feedzy-rss-feeds' );
 		$msg .= ' (' . __( 'Refresh this page for the updated status', 'feedzy-rss-feeds' ) . ')';
@@ -1754,22 +1758,38 @@ class Feedzy_Rss_Feeds_Import {
 				}
 				do_action( 'feedzy_run_cron_extra', $job );
 			} catch ( \Throwable $e ) {
-				if ( defined( 'WP_DEBUG' ) && WP_DEBUG ) {
+				if ( defined( 'WP_DEBUG' ) && WP_DEBUG && function_exists( 'error_log' ) ) {
 					error_log( '[Feedzy Run Cron][Post title: ' . ( ! empty( $job->post_title ) ? $job->post_title : '' ) . '] Error: ' . $e->getMessage() );
 				}
 
-				Feedzy_Rss_Feeds_Log::error(
-					// translators: %1$s is the import job title, %2$s is the error message.
-					sprintf( __( 'Error when running "%1$s": %2$s', 'feedzy-rss-feeds' ), $job->post_title, $e->getMessage() ),
-					array(
-						'job_id'       => $job->ID,
-						'import_id'    => $job->ID,
-						'import_title' => $job->post_title,
-						'error'        => $e->getMessage(),
-					)
-				);
+				$this->log_job_error( $job, $e );
 			}
 		}
+	}
+
+	/**
+	 * Log an error thrown while running an import job.
+	 *
+	 * @param \WP_Post   $job The import job.
+	 * @param \Throwable $e   The thrown error.
+	 *
+	 * @return string The logged message.
+	 */
+	private function log_job_error( WP_Post $job, Throwable $e ): string {
+		// translators: %1$s is the import job title, %2$s is the error message.
+		$message = sprintf( __( 'Error when running "%1$s": %2$s', 'feedzy-rss-feeds' ), $job->post_title, $e->getMessage() );
+
+		Feedzy_Rss_Feeds_Log::error(
+			$message,
+			array(
+				'job_id'       => $job->ID,
+				'import_id'    => $job->ID,
+				'import_title' => $job->post_title,
+				'error'        => $e->getMessage(),
+			)
+		);
+
+		return $message;
 	}
 
 	/**
