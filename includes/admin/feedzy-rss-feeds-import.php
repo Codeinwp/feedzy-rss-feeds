@@ -1986,7 +1986,9 @@ class Feedzy_Rss_Feeds_Import {
 		delete_post_meta( $job->ID, 'import_info' );
 
 		// let's increase this time in case spinnerchief/wordai is being used.
-		set_time_limit( apply_filters( 'feedzy_max_execution_time', 500 ) );
+		if ( function_exists( 'set_time_limit' ) ) {
+			set_time_limit( apply_filters( 'feedzy_max_execution_time', 500 ) );
+		}
 
 		$count               = 0;
 		$index               = 0;
