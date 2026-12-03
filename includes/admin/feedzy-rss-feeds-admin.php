@@ -65,6 +65,14 @@ class Feedzy_Rss_Feeds_Admin extends Feedzy_Rss_Feeds_Admin_Abstract {
 	private $fetching_feed = false;
 
 	/**
+	 * Unix time by which a page-view feed fetch must finish; 0 for imports, which have no budget.
+	 *
+	 * @access   private
+	 * @var      float $fetch_deadline
+	 */
+	private $fetch_deadline = 0.0;
+
+	/**
 	 * Initialize the class and set its properties.
 	 *
 	 * @since   3.0.0
@@ -1707,7 +1715,14 @@ class Feedzy_Rss_Feeds_Admin extends Feedzy_Rss_Feeds_Admin_Abstract {
 		add_filter( 'http_request_args', array( $this, 'http_request_args' ) );
 
 		$this->fetching_feed  = true;
+		$this->fetch_deadline = 0.0;
 		$this->pinned_resolve = array();
+
+		// One budget for every request of a page-view fetch: all feeds, retries and recovery.
+		if ( ! ( wp_doing_cron() || is_admin() || ( defined( 'WP_CLI' ) && WP_CLI ) ) ) {
+			$this->fetch_deadline = microtime( true ) + (float) apply_filters( 'feedzy_feed_fetch_time_budget', 15, $url );
+			add_filter( 'pre_http_request', array( $this, 'stop_request_over_budget' ), 9, 1 );
+		}
 
 		// Validate the request URL and any redirects to ensure they are publicly routable.
 		add_filter( 'pre_http_request', array( $this, 'validate_unsafe_request' ), 10, 3 );
@@ -1715,6 +1730,23 @@ class Feedzy_Rss_Feeds_Admin extends Feedzy_Rss_Feeds_Admin_Abstract {
 
 		// Pin the connection to a validated address if the request URL resolves to one or more publicly routable addresses.
 		add_action( 'http_api_curl', array( $this, 'pin_curl_resolve' ), 10, 3 );
+	}
+
+	/**
+	 * Skips a page-view feed request once the fetch has used up its time budget.
+	 *
+	 * @param false|array<string, mixed>|WP_Error $preempt Preemptive return value.
+	 * @return false|array<string, mixed>|WP_Error
+	 */
+	public function stop_request_over_budget( $preempt ) {
+		if ( false !== $preempt || microtime( true ) < $this->fetch_deadline ) {
+			return $preempt;
+		}
+
+		return new WP_Error(
+			'feedzy_fetch_time_budget',
+			__( 'An error occurred while fetching the feed.', 'feedzy-rss-feeds' )
+		);
 	}
 
 	/**
@@ -2016,9 +2048,15 @@ class Feedzy_Rss_Feeds_Admin extends Feedzy_Rss_Feeds_Admin_Abstract {
 		$args['reject_unsafe_urls'] = false;
 		// allow SSLs to go through without certificate verification.
 		$args['sslverify'] = false;
-		// Imports may wait on slow sources; page views keep the request's own timeout.
-		if ( $this->fetching_feed && ( wp_doing_cron() || is_admin() || ( defined( 'WP_CLI' ) && WP_CLI ) ) ) {
+		if ( ! $this->fetching_feed ) {
+			return $args;
+		}
+
+		// Imports may wait on slow sources; page views get what is left of the fetch budget.
+		if ( 0.0 === $this->fetch_deadline ) {
 			$args['timeout'] = 300; // phpcs:ignore WordPressVIPMinimum.Performance.RemoteRequestTimeout.timeout_timeout
+		} else {
+			$args['timeout'] = min( (float) $args['timeout'], max( 0.0, $this->fetch_deadline - microtime( true ) ) );
 		}
 
 		return $args;
@@ -2088,6 +2126,7 @@ class Feedzy_Rss_Feeds_Admin extends Feedzy_Rss_Feeds_Admin_Abstract {
 		remove_filter( 'pre_http_request', array( $this, 'validate_unsafe_request' ), 10 );
 		remove_action( 'requests-requests.before_redirect', array( $this, 'validate_redirect' ) );
 		remove_action( 'http_api_curl', array( $this, 'pin_curl_resolve' ), 10 );
+		remove_filter( 'pre_http_request', array( $this, 'stop_request_over_budget' ), 9 );
 		$this->fetching_feed  = false;
 		$this->pinned_resolve = array();
 	}

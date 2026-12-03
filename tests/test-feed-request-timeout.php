@@ -14,19 +14,44 @@ class Test_Feed_Request_Timeout extends WP_UnitTestCase {
 	private $sent_timeouts = array();
 
 	/**
+	 * Seconds each captured request takes to answer.
+	 *
+	 * @var float
+	 */
+	private $response_delay = 0.0;
+
+	/**
+	 * Seconds a page-view feed fetch may take.
+	 *
+	 * @var float
+	 */
+	private $time_budget = 15.0;
+
+	/**
 	 * Capture outbound requests.
 	 */
 	public function set_up(): void {
 		parent::set_up();
 
-		add_filter( 'pre_http_request', array( $this, 'capture_request' ), 1, 3 );
+		add_filter( 'pre_http_request', array( $this, 'capture_request' ), 10, 3 );
+		add_filter( 'feedzy_feed_fetch_time_budget', array( $this, 'time_budget' ) );
+	}
+
+	/**
+	 * Time budget of the fetch under test.
+	 *
+	 * @return float
+	 */
+	public function time_budget(): float {
+		return $this->time_budget;
 	}
 
 	/**
 	 * Remove the request capture and any request context the test set.
 	 */
 	public function tear_down(): void {
-		remove_filter( 'pre_http_request', array( $this, 'capture_request' ), 1 );
+		remove_filter( 'pre_http_request', array( $this, 'capture_request' ), 10 );
+		remove_filter( 'feedzy_feed_fetch_time_budget', array( $this, 'time_budget' ) );
 		remove_filter( 'wp_doing_cron', '__return_true' );
 		unset( $GLOBALS['current_screen'] );
 
@@ -34,16 +59,21 @@ class Test_Feed_Request_Timeout extends WP_UnitTestCase {
 	}
 
 	/**
-	 * Record the timeout of a request and serve the fixture feed.
+	 * Record the timeout of a request that is sent and serve the fixture feed.
 	 *
 	 * @param false|array<string, mixed>|WP_Error $preempt Response to short-circuit with.
 	 * @param array<string, mixed>                $args    Request arguments.
 	 * @param string                              $url     Request URL.
 	 *
-	 * @return array{headers: array{content-type: string}, body: string, response: array{code: int, message: string}, cookies: array{}, filename: null}
+	 * @return array<string, mixed>|WP_Error
 	 */
-	public function capture_request( $preempt, array $args, string $url ): array {
+	public function capture_request( $preempt, array $args, string $url ) {
+		if ( false !== $preempt ) {
+			return $preempt;
+		}
+
 		$this->sent_timeouts[ $url ] = (float) $args['timeout'];
+		usleep( (int) ( $this->response_delay * 1000000 ) );
 
 		return array(
 			'headers'  => array( 'content-type' => 'application/rss+xml; charset=UTF-8' ),
@@ -68,6 +98,59 @@ class Test_Feed_Request_Timeout extends WP_UnitTestCase {
 		Feedzy_Rss_Feeds::instance()->get_admin()->fetch_feed( $url, '1_hours', array() );
 
 		return $url;
+	}
+
+	/**
+	 * Fetch three feeds no cache has seen in one render.
+	 *
+	 * @return list<string> The feed URLs, in fetch order.
+	 */
+	private function fetch_uncached_feeds(): array {
+		$urls = array();
+		for ( $i = 1; $i <= 3; $i++ ) {
+			$urls[] = 'https://example.com/feedzy-timeout/feed-' . $i . '?test=' . wp_generate_uuid4();
+		}
+
+		Feedzy_Rss_Feeds::instance()->get_admin()->fetch_feed( $urls, '1_hours', array() );
+
+		return $urls;
+	}
+
+	/**
+	 * Test feeds of one page render share a time budget: each request gets what is left, and none starts after it runs out.
+	 */
+	public function test_page_view_feeds_share_one_time_budget(): void {
+		$this->time_budget    = 1.5;
+		$this->response_delay = 1.0;
+
+		$urls = $this->fetch_uncached_feeds();
+
+		$this->assertSame( array( $urls[0], $urls[1] ), array_keys( $this->sent_timeouts ) );
+		$this->assertLessThanOrEqual( 1.5, $this->sent_timeouts[ $urls[0] ] );
+		$this->assertLessThanOrEqual( 0.5, $this->sent_timeouts[ $urls[1] ] );
+	}
+
+	/**
+	 * Test a page-view fetch whose budget is spent sends no request.
+	 */
+	public function test_page_view_fetch_with_spent_budget_sends_no_request(): void {
+		$this->time_budget = 0.0;
+
+		$this->fetch_uncached_feeds();
+
+		$this->assertSame( array(), $this->sent_timeouts );
+	}
+
+	/**
+	 * Test an import fetch is not limited by the page-view time budget.
+	 */
+	public function test_import_fetch_ignores_time_budget(): void {
+		$this->time_budget = 0.0;
+		add_filter( 'wp_doing_cron', '__return_true' );
+
+		$urls = $this->fetch_uncached_feeds();
+
+		$this->assertSame( array_fill_keys( $urls, 300.0 ), $this->sent_timeouts );
 	}
 
 	/**
