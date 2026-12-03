@@ -1727,8 +1727,10 @@ class Feedzy_Rss_Feeds_Admin extends Feedzy_Rss_Feeds_Admin_Abstract {
 			 */
 			$this->fetch_deadline = microtime( true ) + (float) apply_filters( 'feedzy_feed_fetch_time_budget', 15, $url );
 			add_filter( 'pre_http_request', array( $this, 'stop_request_over_budget' ), 9, 1 );
-			add_action( 'requests-requests.before_redirect', array( $this, 'cap_redirect_to_budget' ), 9, 4 );
+			add_action( 'requests-requests.before_redirect', array( $this, 'stop_over_budget' ), 9, 0 );
+			add_action( 'requests-requests.before_request', array( $this, 'cap_request_to_budget' ), 9, 5 );
 			add_action( 'http_api_curl', array( $this, 'cap_transfer_to_budget' ), 9, 1 );
+			add_action( 'requests-request.progress', array( $this, 'stop_over_budget' ), 9, 0 );
 		}
 
 		// Validate the request URL and any redirects to ensure they are publicly routable.
@@ -1757,26 +1759,55 @@ class Feedzy_Rss_Feeds_Admin extends Feedzy_Rss_Feeds_Admin_Abstract {
 	}
 
 	/**
-	 * Keeps a redirect hop of a page-view feed request within the fetch's time budget,
-	 * since Requests follows redirects with the first hop's timeout.
-	 *
-	 * @param string                      $location Redirect destination.
-	 * @param array<string, string>       $headers  Request headers.
-	 * @param array<string, mixed>|string $data     Request body.
-	 * @param array<string, mixed>        $options  Requests options; the hop's timeout is capped to the remaining budget.
+	 * Aborts the current page-view Requests call once the fetch has used up its time budget:
+	 * before a redirect is validated, and between the chunks of a slowly trickling response.
 	 *
 	 * @return void
 	 *
 	 * @throws \WpOrg\Requests\Exception When the budget is spent (WP 6.2+).
 	 * @throws \Requests_Exception When the budget is spent (WP < 6.2).
 	 */
-	public function cap_redirect_to_budget( $location, $headers, $data, &$options ) {
+	public function stop_over_budget() {
+		$this->require_budget();
+	}
+
+	/**
+	 * Seconds left of the page-view fetch budget, aborting the current Requests call when none are.
+	 *
+	 * @return float
+	 *
+	 * @throws \WpOrg\Requests\Exception When the budget is spent (WP 6.2+).
+	 * @throws \Requests_Exception When the budget is spent (WP < 6.2).
+	 */
+	private function require_budget() {
 		$remaining = $this->remaining_budget();
 		if ( $remaining <= 0 ) {
 			$this->abort_request( __( 'An error occurred while fetching the feed.', 'feedzy-rss-feeds' ), 'feedzy.fetch_time_budget' );
 		}
 
-		$options['timeout'] = min( (float) $options['timeout'], $remaining );
+		return $remaining;
+	}
+
+	/**
+	 * Gives each page-view request, redirect hops included, only the budget left once URL validation is done,
+	 * for connecting as well as for reading, whichever transport Requests uses.
+	 *
+	 * @param string                      $url     Request URL.
+	 * @param array<string, string>       $headers Request headers.
+	 * @param array<string, mixed>|string $data    Request body.
+	 * @param string                      $type    HTTP method.
+	 * @param array<string, mixed>        $options Requests options; timeout and connect_timeout are capped to the remaining budget.
+	 *
+	 * @return void
+	 *
+	 * @throws \WpOrg\Requests\Exception When the budget is spent (WP 6.2+).
+	 * @throws \Requests_Exception When the budget is spent (WP < 6.2).
+	 */
+	public function cap_request_to_budget( $url, $headers, $data, $type, &$options ) {
+		$remaining = $this->require_budget();
+
+		$options['timeout']         = min( (float) $options['timeout'], $remaining );
+		$options['connect_timeout'] = min( (float) $options['connect_timeout'], $remaining );
 	}
 
 	/**
@@ -1790,10 +1821,7 @@ class Feedzy_Rss_Feeds_Admin extends Feedzy_Rss_Feeds_Admin_Abstract {
 	 * @throws \Requests_Exception When the budget is spent (WP < 6.2).
 	 */
 	public function cap_transfer_to_budget( $handle ) {
-		$remaining = $this->remaining_budget();
-		if ( $remaining <= 0 ) {
-			$this->abort_request( __( 'An error occurred while fetching the feed.', 'feedzy-rss-feeds' ), 'feedzy.fetch_time_budget' );
-		}
+		$remaining = $this->require_budget();
 
 		// Replaces the timeout Requests set, which it never lowers below one second.
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.curl_curl_setopt
@@ -2211,8 +2239,10 @@ class Feedzy_Rss_Feeds_Admin extends Feedzy_Rss_Feeds_Admin_Abstract {
 		remove_action( 'requests-requests.before_redirect', array( $this, 'validate_redirect' ) );
 		remove_action( 'http_api_curl', array( $this, 'pin_curl_resolve' ), 10 );
 		remove_filter( 'pre_http_request', array( $this, 'stop_request_over_budget' ), 9 );
-		remove_action( 'requests-requests.before_redirect', array( $this, 'cap_redirect_to_budget' ), 9 );
+		remove_action( 'requests-requests.before_redirect', array( $this, 'stop_over_budget' ), 9 );
+		remove_action( 'requests-requests.before_request', array( $this, 'cap_request_to_budget' ), 9 );
 		remove_action( 'http_api_curl', array( $this, 'cap_transfer_to_budget' ), 9 );
+		remove_action( 'requests-request.progress', array( $this, 'stop_over_budget' ), 9 );
 		$this->fetching_feed  = false;
 		$this->pinned_resolve = array();
 	}

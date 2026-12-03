@@ -214,10 +214,30 @@ class Test_Feed_Request_Timeout extends WP_UnitTestCase {
 		$location = self::REDIRECT_URL;
 		$headers  = array();
 		$data     = array();
-		$options  = array( 'timeout' => 10.0 );
+		$options  = array(
+			'timeout'         => 10.0,
+			'connect_timeout' => 10.0,
+		);
 		do_action_ref_array( 'requests-requests.before_redirect', array( &$location, &$headers, &$data, &$options, null ) );
 
-		return (float) $options['timeout'];
+		return $this->start_request( $location, $options )['timeout'];
+	}
+
+	/**
+	 * Fire the hook Requests runs before sending a request or redirect hop, once URL validation is done.
+	 *
+	 * @param string                                        $url     Request URL.
+	 * @param array{timeout: float, connect_timeout: float} $options Requests options.
+	 *
+	 * @return array{timeout: float, connect_timeout: float} The options the transport will use.
+	 */
+	private function start_request( string $url, array $options ): array {
+		$headers = array();
+		$data    = array();
+		$type    = 'GET';
+		do_action_ref_array( 'requests-requests.before_request', array( &$url, &$headers, &$data, &$type, &$options ) );
+
+		return $options;
 	}
 
 	/**
@@ -337,5 +357,41 @@ class Test_Feed_Request_Timeout extends WP_UnitTestCase {
 		add_filter( 'wp_doing_cron', '__return_true' );
 
 		$this->assertGreaterThan( 9.0, $this->send_to_silent_server() );
+	}
+
+	/**
+	 * Test a page-view request waits at most what is left of the budget to connect and to read, whatever the transport.
+	 */
+	public function test_page_view_request_connects_and_reads_within_remaining_budget(): void {
+		$this->time_budget = 2.0;
+		Feedzy_Rss_Feeds::instance()->get_admin()->pre_http_setup( self::REDIRECT_URL );
+
+		$options = $this->start_request(
+			self::REDIRECT_URL,
+			array(
+				'timeout'         => 10.0,
+				'connect_timeout' => 10.0,
+			)
+		);
+
+		$this->assertGreaterThan( 0.0, $options['connect_timeout'] );
+		$this->assertLessThanOrEqual( 2.0, $options['connect_timeout'] );
+		$this->assertLessThanOrEqual( 2.0, $options['timeout'] );
+	}
+
+	/**
+	 * Test a page-view response that keeps trickling in is cut off once the budget is spent.
+	 */
+	public function test_page_view_trickling_response_stops_once_budget_spent(): void {
+		$this->time_budget = 0.2;
+		Feedzy_Rss_Feeds::instance()->get_admin()->pre_http_setup( self::REDIRECT_URL );
+		do_action( 'requests-request.progress', '<rss>', 0, false );
+
+		usleep( 300000 );
+
+		$this->expectException( \WpOrg\Requests\Exception::class );
+		$this->expectExceptionMessage( 'An error occurred while fetching the feed.' );
+
+		do_action( 'requests-request.progress', '<item>', 5, false );
 	}
 }
