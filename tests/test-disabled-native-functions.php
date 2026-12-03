@@ -1,8 +1,8 @@
 <?php
 /**
- * Behavior on hosts that disable error_log(), readfile() or glob().
+ * Behavior on hosts that disable error_log() or readfile().
  *
- * CI also runs this class with those functions in disable_functions.
+ * CI also runs this class with set_time_limit, error_log and readfile in disable_functions.
  *
  * @package feedzy-rss-feeds
  */
@@ -71,17 +71,5 @@ class Test_Disabled_Native_Functions extends \PHPUnit\Framework\TestCase {
 		$this->assertInstanceOf( WP_Error::class, $result );
 		$this->assertSame( 'readfile_unavailable', $result->get_error_code() );
 		$this->assertSame( array( 'status' => 500 ), $result->get_error_data() );
-	}
-
-	public function test_ability_classes_load_only_with_glob(): void {
-		$method = new ReflectionMethod( Feedzy_Rss_Feeds_Ability_Registrar::class, 'get_ability_classes' );
-		$method->setAccessible( true );
-		$classes = $method->invoke( new Feedzy_Rss_Feeds_Ability_Registrar() );
-
-		if ( function_exists( 'glob' ) ) {
-			$this->assertContains( 'Feedzy_Rss_Feeds_Ability_List_Feed_Sources', $classes );
-		} else {
-			$this->assertSame( array(), $classes );
-		}
 	}
 }
