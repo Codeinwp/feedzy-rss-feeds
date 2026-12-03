@@ -73,7 +73,7 @@ class Feedzy_Rss_Feeds_Limited_Offers {
 				$this->prepare_black_friday_assets( $event_data );
 			}
 		} catch ( Exception $e ) {
-			if ( defined( 'WP_DEBUG' ) && WP_DEBUG ) {
+			if ( defined( 'WP_DEBUG' ) && WP_DEBUG && function_exists( 'error_log' ) ) {
 				error_log( $e->getMessage() ); // phpcs:ignore
 			}
 		}
