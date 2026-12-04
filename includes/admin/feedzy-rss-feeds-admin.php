@@ -57,6 +57,30 @@ class Feedzy_Rss_Feeds_Admin extends Feedzy_Rss_Feeds_Admin_Abstract {
 	private $pinned_resolve = array();
 
 	/**
+	 * Whether a feed is being fetched, between pre_http_setup() and post_http_teardown().
+	 *
+	 * @access   private
+	 * @var      bool $fetching_feed
+	 */
+	private $fetching_feed = false;
+
+	/**
+	 * Unix time by which a page-view feed fetch must finish; 0 for imports, which have no budget.
+	 *
+	 * @access   private
+	 * @var      float $fetch_deadline
+	 */
+	private $fetch_deadline = 0.0;
+
+	/**
+	 * When the current page-view feed fetch started, as a Unix timestamp.
+	 *
+	 * @access   private
+	 * @var      float $fetch_started
+	 */
+	private $fetch_started = 0.0;
+
+	/**
 	 * Initialize the class and set its properties.
 	 *
 	 * @since   3.0.0
@@ -1687,7 +1711,7 @@ class Feedzy_Rss_Feeds_Admin extends Feedzy_Rss_Feeds_Admin_Abstract {
 	/**
 	 * Set up the HTTP parameters/headers.
 	 *
-	 * @param string $url The URl.
+	 * @param string|string[] $url The feed URL or URLs.
 	 *
 	 * @access  public
 	 */
@@ -1698,7 +1722,19 @@ class Feedzy_Rss_Feeds_Admin extends Feedzy_Rss_Feeds_Admin_Abstract {
 		// phpcs:ignore WordPressVIPMinimum.Hooks.RestrictedHooks.http_request_args
 		add_filter( 'http_request_args', array( $this, 'http_request_args' ) );
 
+		$this->fetching_feed  = true;
+		$this->fetch_deadline = 0.0;
 		$this->pinned_resolve = array();
+
+		if ( $this->is_page_view() ) {
+			$this->fetch_started  = microtime( true );
+			$this->fetch_deadline = $this->fetch_started + $this->page_budget( $url ) - self::$budget_used;
+			add_filter( 'pre_http_request', array( $this, 'stop_request_over_budget' ), 9, 1 );
+			add_action( 'requests-requests.before_redirect', array( $this, 'stop_over_budget' ), 9, 0 );
+			add_action( 'requests-requests.before_request', array( $this, 'cap_request_to_budget' ), 9, 5 );
+			add_action( 'http_api_curl', array( $this, 'cap_transfer_to_budget' ), 9, 1 );
+			add_action( 'requests-request.progress', array( $this, 'stop_over_budget' ), 9, 0 );
+		}
 
 		// Validate the request URL and any redirects to ensure they are publicly routable.
 		add_filter( 'pre_http_request', array( $this, 'validate_unsafe_request' ), 10, 3 );
@@ -1706,6 +1742,111 @@ class Feedzy_Rss_Feeds_Admin extends Feedzy_Rss_Feeds_Admin_Abstract {
 
 		// Pin the connection to a validated address if the request URL resolves to one or more publicly routable addresses.
 		add_action( 'http_api_curl', array( $this, 'pin_curl_resolve' ), 10, 3 );
+	}
+
+	/**
+	 * Skips a page-view feed request once the fetch has used up its time budget.
+	 *
+	 * @param false|array<string, mixed>|WP_Error $preempt Preemptive return value.
+	 * @return false|array<string, mixed>|WP_Error
+	 */
+	public function stop_request_over_budget( $preempt ) {
+		if ( false !== $preempt || $this->remaining_budget() > 0 ) {
+			return $preempt;
+		}
+
+		return new WP_Error(
+			'feedzy_fetch_time_budget',
+			__( 'An error occurred while fetching the feed.', 'feedzy-rss-feeds' )
+		);
+	}
+
+	/**
+	 * Aborts the current page-view Requests call once the fetch has used up its time budget:
+	 * before a redirect is validated, and between the chunks of a slowly trickling response.
+	 *
+	 * @return void
+	 *
+	 * @throws \WpOrg\Requests\Exception When the budget is spent (WP 6.2+).
+	 * @throws \Requests_Exception When the budget is spent (WP < 6.2).
+	 */
+	public function stop_over_budget() {
+		$this->require_budget();
+	}
+
+	/**
+	 * Seconds left of the page-view fetch budget, aborting the current Requests call when none are.
+	 *
+	 * @return float
+	 *
+	 * @throws \WpOrg\Requests\Exception When the budget is spent (WP 6.2+).
+	 * @throws \Requests_Exception When the budget is spent (WP < 6.2).
+	 */
+	private function require_budget() {
+		$remaining = $this->remaining_budget();
+		if ( $remaining <= 0 ) {
+			$this->abort_request( __( 'An error occurred while fetching the feed.', 'feedzy-rss-feeds' ), 'feedzy.fetch_time_budget' );
+		}
+
+		return $remaining;
+	}
+
+	/**
+	 * Gives each page-view request, redirect hops included, only the budget left once URL validation is done,
+	 * for connecting as well as for reading, whichever transport Requests uses.
+	 *
+	 * @param string                      $url     Request URL.
+	 * @param array<string, string>       $headers Request headers.
+	 * @param array<string, mixed>|string $data    Request body.
+	 * @param string                      $type    HTTP method.
+	 * @param array<string, mixed>        $options Requests options; timeout and connect_timeout are capped to the remaining budget.
+	 *
+	 * @return void
+	 *
+	 * @throws \WpOrg\Requests\Exception When the budget is spent (WP 6.2+).
+	 * @throws \Requests_Exception When the budget is spent (WP < 6.2).
+	 */
+	public function cap_request_to_budget( $url, $headers, $data, $type, &$options ) {
+		$remaining = $this->require_budget();
+
+		$options['timeout']         = min( (float) $options['timeout'], $remaining );
+		$options['connect_timeout'] = min( (float) $options['connect_timeout'], $remaining );
+	}
+
+	/**
+	 * Gives a page-view cURL transfer only the budget left once URL validation, including its DNS lookups, is done.
+	 *
+	 * @param resource $handle The cURL handle about to be sent.
+	 *
+	 * @return void
+	 *
+	 * @throws \WpOrg\Requests\Exception When the budget is spent (WP 6.2+).
+	 * @throws \Requests_Exception When the budget is spent (WP < 6.2).
+	 */
+	public function cap_transfer_to_budget( $handle ) {
+		$remaining = $this->require_budget();
+
+		// Replaces the timeout Requests set, which it never lowers below one second.
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.curl_curl_setopt
+		curl_setopt( $handle, CURLOPT_TIMEOUT_MS, (int) ceil( $remaining * 1000 ) );
+	}
+
+	/**
+	 * Seconds left of the page-view fetch budget; negative once it is spent.
+	 *
+	 * @return float
+	 */
+	private function remaining_budget() {
+		return $this->fetch_deadline - microtime( true );
+	}
+
+	/**
+	 * Whether a page-view fetch has used up its budget; imports have none.
+	 *
+	 * @return bool
+	 */
+	private function budget_spent() {
+		return 0.0 !== $this->fetch_deadline && $this->remaining_budget() <= 0;
 	}
 
 	/**
@@ -1739,26 +1880,36 @@ class Feedzy_Rss_Feeds_Admin extends Feedzy_Rss_Feeds_Admin_Abstract {
 	 * @return void
 	 *
 	 * @throws \WpOrg\Requests\Exception When the redirect target is not safe (WP 6.2+).
-	 * @throws \Exception When the redirect target is not safe (WP < 6.2).
+	 * @throws \Requests_Exception When the redirect target is not safe (WP < 6.2).
 	 */
 	public function validate_redirect( $location ) {
 		if ( $this->is_safe_url( $location ) ) {
 			return;
 		}
 
+		$this->abort_request( __( 'Invalid feed URL.', 'feedzy-rss-feeds' ), 'feedzy.unsafe_redirect' );
+	}
+
+	/**
+	 * Aborts the current Requests call from one of its hooks.
+	 *
+	 * @param string $message Error message.
+	 * @param string $type    Requests error type.
+	 *
+	 * @return never
+	 *
+	 * @throws \WpOrg\Requests\Exception Always (WP 6.2+).
+	 * @throws \Requests_Exception Always (WP < 6.2).
+	 */
+	private function abort_request( $message, $type ) {
 		// The Requests library does not provide a way to abort a request with a WP_Error,
 		// so we throw an exception instead. WP < 6.2 bundles the pre-namespace Requests
 		// library, where this class is `Requests_Exception` instead.
 		if ( class_exists( '\WpOrg\Requests\Exception' ) ) {
-			throw new \WpOrg\Requests\Exception(
-				esc_html__( 'Invalid feed URL.', 'feedzy-rss-feeds' ),
-				'feedzy.unsafe_redirect'
-			);
+			throw new \WpOrg\Requests\Exception( esc_html( $message ), esc_html( $type ) );
 		}
 
-		throw new \Exception(
-			esc_html__( 'Invalid feed URL.', 'feedzy-rss-feeds' )
-		);
+		throw new \Requests_Exception( esc_html( $message ), esc_html( $type ) );
 	}
 
 	/**
@@ -1883,6 +2034,11 @@ class Feedzy_Rss_Feeds_Admin extends Feedzy_Rss_Feeds_Admin_Abstract {
 				}
 			}
 
+			// Out of budget: report no address, so the URL fails validation instead of passing on a partial answer.
+			if ( $this->budget_spent() ) {
+				return array();
+			}
+
 			// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
 			$aaaa_records = @dns_get_record( $host, DNS_AAAA );
 			if ( is_array( $aaaa_records ) ) {
@@ -1894,7 +2050,7 @@ class Feedzy_Rss_Feeds_Admin extends Feedzy_Rss_Feeds_Admin_Abstract {
 			}
 		}
 
-		if ( empty( $ips ) && function_exists( 'gethostbyname' ) ) {
+		if ( empty( $ips ) && function_exists( 'gethostbyname' ) && ! $this->budget_spent() ) {
 			$fallback = gethostbyname( $host );
 			if ( $fallback !== $host ) {
 				$ips[] = $fallback;
@@ -2007,8 +2163,16 @@ class Feedzy_Rss_Feeds_Admin extends Feedzy_Rss_Feeds_Admin_Abstract {
 		$args['reject_unsafe_urls'] = false;
 		// allow SSLs to go through without certificate verification.
 		$args['sslverify'] = false;
-		// Set timeout. (Manual review: timeout is high for VIP).
-		$args['timeout'] = 300; // phpcs:ignore WordPressVIPMinimum.Performance.RemoteRequestTimeout.timeout_timeout
+		if ( ! $this->fetching_feed ) {
+			return $args;
+		}
+
+		// Imports may wait on slow sources; page views get what is left of the fetch budget.
+		if ( 0.0 === $this->fetch_deadline ) {
+			$args['timeout'] = 300; // phpcs:ignore WordPressVIPMinimum.Performance.RemoteRequestTimeout.timeout_timeout
+		} else {
+			$args['timeout'] = min( (float) $args['timeout'], max( 0.0, $this->remaining_budget() ) );
+		}
 
 		return $args;
 	}
@@ -2077,6 +2241,15 @@ class Feedzy_Rss_Feeds_Admin extends Feedzy_Rss_Feeds_Admin_Abstract {
 		remove_filter( 'pre_http_request', array( $this, 'validate_unsafe_request' ), 10 );
 		remove_action( 'requests-requests.before_redirect', array( $this, 'validate_redirect' ) );
 		remove_action( 'http_api_curl', array( $this, 'pin_curl_resolve' ), 10 );
+		remove_filter( 'pre_http_request', array( $this, 'stop_request_over_budget' ), 9 );
+		remove_action( 'requests-requests.before_redirect', array( $this, 'stop_over_budget' ), 9 );
+		remove_action( 'requests-requests.before_request', array( $this, 'cap_request_to_budget' ), 9 );
+		remove_action( 'http_api_curl', array( $this, 'cap_transfer_to_budget' ), 9 );
+		remove_action( 'requests-request.progress', array( $this, 'stop_over_budget' ), 9 );
+		if ( $this->fetching_feed && 0.0 !== $this->fetch_deadline ) {
+			self::$budget_used += microtime( true ) - $this->fetch_started;
+		}
+		$this->fetching_feed  = false;
 		$this->pinned_resolve = array();
 	}
 

@@ -38,6 +38,14 @@ abstract class Feedzy_Rss_Feeds_Admin_Abstract {
 	protected $shortcode_count = 1;
 
 	/**
+	 * Seconds the page-view feed fetches of this request have spent, since they share one budget.
+	 *
+	 * @access   protected
+	 * @var      float $budget_used
+	 */
+	protected static $budget_used = 0.0;
+
+	/**
 	 * Defines the default image to use on RSS Feeds
 	 *
 	 * @since   3.0.0
@@ -783,8 +791,77 @@ abstract class Feedzy_Rss_Feeds_Admin_Abstract {
 		}
 
 		$url = preg_replace( '#^(https?://)[^/@]*@#i', '$1', $url );
+		if ( ! $this->is_page_view() ) {
+			return (bool) wp_http_validate_url( $url );
+		}
 
-		return (bool) wp_http_validate_url( $url );
+		// Once the page view's fetch budget is spent no feed request can be sent, so skip the host name's DNS lookup.
+		$host = (string) wp_parse_url( $url, PHP_URL_HOST );
+		if ( '' !== $host && false === filter_var( $host, FILTER_VALIDATE_IP ) && self::$budget_used >= $this->page_budget( $url ) ) {
+			return $this->passes_url_checks_without_lookup( $url, $host );
+		}
+
+		// Validation resolves the host name, so its time counts against the page view's shared fetch budget.
+		$started            = microtime( true );
+		$valid              = (bool) wp_http_validate_url( $url );
+		self::$budget_used += microtime( true ) - $started;
+
+		return $valid;
+	}
+
+	/**
+	 * The checks of wp_http_validate_url() that need no DNS lookup: an http(s) scheme and a safe port.
+	 *
+	 * @param   string $url  The feed url to validate.
+	 * @param   string $host The url's host name.
+	 *
+	 * @return bool
+	 */
+	private function passes_url_checks_without_lookup( $url, $host ) {
+		if ( ! in_array( strtolower( (string) wp_parse_url( $url, PHP_URL_SCHEME ) ), array( 'http', 'https' ), true ) ) {
+			return false;
+		}
+
+		$port = wp_parse_url( $url, PHP_URL_PORT );
+		if ( null === $port ) {
+			return true;
+		}
+
+		/** This filter is documented in wp-includes/http.php */
+		$allowed_ports = apply_filters( 'http_allowed_safe_ports', array( 80, 443, 8080 ), $host, $url );
+		if ( is_array( $allowed_ports ) && in_array( $port, $allowed_ports, true ) ) {
+			return true;
+		}
+
+		$home = wp_parse_url( get_option( 'home' ) );
+
+		return isset( $home['host'], $home['port'] ) && strtolower( $home['host'] ) === strtolower( $host ) && $home['port'] === $port;
+	}
+
+	/**
+	 * Whether this request renders a page, as opposed to an import (cron, admin, WP-CLI), which may wait on slow sources.
+	 *
+	 * @return bool
+	 */
+	protected function is_page_view() {
+		return ! ( wp_doing_cron() || is_admin() || ( defined( 'WP_CLI' ) && WP_CLI ) );
+	}
+
+	/**
+	 * Seconds the feed fetches of one page view may take together.
+	 *
+	 * @param string|string[] $url Feed URL or URLs being fetched or validated.
+	 *
+	 * @return float
+	 */
+	protected function page_budget( $url ) {
+		/**
+		 * Filters how long the feed fetches of one page view may take together, across all their feeds, retries and redirects.
+		 *
+		 * @param int|float       $budget Seconds the page view's feed fetches may take. Default 15.
+		 * @param string|string[] $url    Feed URL or URLs being fetched or validated.
+		 */
+		return (float) apply_filters( 'feedzy_feed_fetch_time_budget', 15, $url );
 	}
 
 	/**
@@ -2241,9 +2318,9 @@ abstract class Feedzy_Rss_Feeds_Admin_Abstract {
 			}
 	
 			// Import jobs (__jobID set) skip the display fallback image: it cannot be sideloaded (SVG); imports use the default_thumbnail_id setting instead.
-			if ( ( ! defined( 'REST_REQUEST' ) || ! REST_REQUEST ) && ! empty( $sc['feeds'] ) && empty( $sc['__jobID'] ) ) {
-				$feed_url      = $this->normalize_urls( $sc['feeds'] );
-				$the_thumbnail = ! empty( $the_thumbnail ) ? $the_thumbnail : apply_filters( 'feedzy_default_image', $sc['default'], $feed_url );
+			// Normalizing validates every feed URL, a DNS lookup each, so only do it when the fallback is needed.
+			if ( empty( $the_thumbnail ) && ( ! defined( 'REST_REQUEST' ) || ! REST_REQUEST ) && ! empty( $sc['feeds'] ) && empty( $sc['__jobID'] ) ) {
+				$the_thumbnail = apply_filters( 'feedzy_default_image', $sc['default'], $this->normalize_urls( $sc['feeds'] ) );
 			}
 		}
 
