@@ -825,7 +825,7 @@ class Test_Abstract_Admin extends WP_UnitTestCase {
 			<rss version="2.0" xmlns:media="http://search.yahoo.com/mrss/">
 				<channel>
 					<title>Test Feed</title>
-					<item><title>Test Item</title>' . $media . '</item>
+					<item><title>Test Item</title><description>Test description.</description>' . $media . '</item>
 				</channel>
 			</rss>'
 		);
@@ -936,5 +936,23 @@ class Test_Abstract_Admin extends WP_UnitTestCase {
 		add_filter( 'wp_doing_cron', '__return_true' );
 
 		$this->assertSame( '', $this->feedzy_abstract->normalize_urls( self::UNRESOLVABLE_FEED ) );
+	}
+
+	/**
+	 * Test an unsafe port is still rejected once the page view's fetch budget is spent and no lookup is made.
+	 */
+	public function test_normalize_urls_rejects_unsafe_port_once_page_budget_spent(): void {
+		add_filter( 'feedzy_feed_fetch_time_budget', '__return_zero' );
+
+		$this->assertSame( '', $this->feedzy_abstract->normalize_urls( 'http://feedzy-host.invalid:21/feed' ) );
+	}
+
+	/**
+	 * Test a safe port is kept once the page view's fetch budget is spent.
+	 */
+	public function test_normalize_urls_keeps_safe_port_once_page_budget_spent(): void {
+		add_filter( 'feedzy_feed_fetch_time_budget', '__return_zero' );
+
+		$this->assertSame( 'http://feedzy-host.invalid:8080/feed', $this->feedzy_abstract->normalize_urls( 'http://feedzy-host.invalid:8080/feed' ) );
 	}
 }

@@ -419,4 +419,38 @@ class Test_Feed_Request_Timeout extends WP_UnitTestCase {
 
 		$this->assertLessThanOrEqual( 0.5, $this->sent_timeouts[ $url ] );
 	}
+
+	/**
+	 * Test time spent validating feed URLs on a page view shortens the budget left for its fetches.
+	 */
+	public function test_page_view_validation_time_shortens_next_fetch(): void {
+		$this->time_budget = 1.0;
+		$slow_validation   = function ( $ports ) {
+			usleep( 600000 );
+			return $ports;
+		};
+		add_filter( 'http_allowed_safe_ports', $slow_validation );
+		Feedzy_Rss_Feeds::instance()->get_admin()->normalize_urls( 'https://93.184.216.34:8080/feed' );
+		remove_filter( 'http_allowed_safe_ports', $slow_validation );
+
+		$url = $this->fetch_uncached_feed();
+
+		$this->assertLessThanOrEqual( 0.4, $this->sent_timeouts[ $url ] );
+	}
+
+	/**
+	 * Test a feed on an unsafe port never reaches the transport, even when the budget filter treats one URL and a feed list differently.
+	 */
+	public function test_unsafe_port_feed_never_reaches_transport(): void {
+		$budget_per_argument = function ( $budget, $url ) {
+			return is_array( $url ) ? 15 : 0;
+		};
+		add_filter( 'feedzy_feed_fetch_time_budget', $budget_per_argument, 11, 2 );
+
+		do_shortcode( '[feedzy-rss feeds="http://feedzy-host.invalid:21/feed, https://93.184.216.34/feed?test=' . wp_generate_uuid4() . '"]' );
+		remove_filter( 'feedzy_feed_fetch_time_budget', $budget_per_argument, 11 );
+
+		$this->assertNotEmpty( $this->sent_timeouts );
+		$this->assertSame( array(), preg_grep( '#:21/#', array_keys( $this->sent_timeouts ) ) );
+	}
 }

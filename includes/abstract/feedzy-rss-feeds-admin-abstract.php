@@ -790,15 +790,52 @@ abstract class Feedzy_Rss_Feeds_Admin_Abstract {
 			return false;
 		}
 
-		$url  = preg_replace( '#^(https?://)[^/@]*@#i', '$1', $url );
-		$host = (string) wp_parse_url( $url, PHP_URL_HOST );
-
-		// Once the page view's fetch budget is spent no feed request can be sent, so skip the host name's DNS lookup.
-		if ( '' !== $host && false === filter_var( $host, FILTER_VALIDATE_IP ) && $this->is_page_view() && self::$budget_used >= $this->page_budget( $url ) ) {
-			return in_array( wp_parse_url( $url, PHP_URL_SCHEME ), array( 'http', 'https' ), true );
+		$url = preg_replace( '#^(https?://)[^/@]*@#i', '$1', $url );
+		if ( ! $this->is_page_view() ) {
+			return (bool) wp_http_validate_url( $url );
 		}
 
-		return (bool) wp_http_validate_url( $url );
+		// Once the page view's fetch budget is spent no feed request can be sent, so skip the host name's DNS lookup.
+		$host = (string) wp_parse_url( $url, PHP_URL_HOST );
+		if ( '' !== $host && false === filter_var( $host, FILTER_VALIDATE_IP ) && self::$budget_used >= $this->page_budget( $url ) ) {
+			return $this->passes_url_checks_without_lookup( $url, $host );
+		}
+
+		// Validation resolves the host name, so its time counts against the page view's shared fetch budget.
+		$started            = microtime( true );
+		$valid              = (bool) wp_http_validate_url( $url );
+		self::$budget_used += microtime( true ) - $started;
+
+		return $valid;
+	}
+
+	/**
+	 * The checks of wp_http_validate_url() that need no DNS lookup: an http(s) scheme and a safe port.
+	 *
+	 * @param   string $url  The feed url to validate.
+	 * @param   string $host The url's host name.
+	 *
+	 * @return bool
+	 */
+	private function passes_url_checks_without_lookup( $url, $host ) {
+		if ( ! in_array( strtolower( (string) wp_parse_url( $url, PHP_URL_SCHEME ) ), array( 'http', 'https' ), true ) ) {
+			return false;
+		}
+
+		$port = wp_parse_url( $url, PHP_URL_PORT );
+		if ( null === $port ) {
+			return true;
+		}
+
+		/** This filter is documented in wp-includes/http.php */
+		$allowed_ports = apply_filters( 'http_allowed_safe_ports', array( 80, 443, 8080 ), $host, $url );
+		if ( is_array( $allowed_ports ) && in_array( $port, $allowed_ports, true ) ) {
+			return true;
+		}
+
+		$home = wp_parse_url( get_option( 'home' ) );
+
+		return isset( $home['host'], $home['port'] ) && strtolower( $home['host'] ) === strtolower( $host ) && $home['port'] === $port;
 	}
 
 	/**
