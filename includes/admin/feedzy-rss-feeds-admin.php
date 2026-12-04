@@ -81,14 +81,6 @@ class Feedzy_Rss_Feeds_Admin extends Feedzy_Rss_Feeds_Admin_Abstract {
 	private $fetch_started = 0.0;
 
 	/**
-	 * Seconds the page-view feed fetches of this request have spent, since they share one budget.
-	 *
-	 * @access   private
-	 * @var      float $budget_used
-	 */
-	private $budget_used = 0.0;
-
-	/**
 	 * Initialize the class and set its properties.
 	 *
 	 * @since   3.0.0
@@ -1734,15 +1726,9 @@ class Feedzy_Rss_Feeds_Admin extends Feedzy_Rss_Feeds_Admin_Abstract {
 		$this->fetch_deadline = 0.0;
 		$this->pinned_resolve = array();
 
-		if ( ! ( wp_doing_cron() || is_admin() || ( defined( 'WP_CLI' ) && WP_CLI ) ) ) {
-			/**
-			 * Filters how long the feed fetches of one page view may take together, across all their feeds, retries and redirects.
-			 *
-			 * @param int|float       $budget Seconds the page view's feed fetches may take. Default 15.
-			 * @param string|string[] $url    Feed URL or URLs being fetched.
-			 */
+		if ( $this->is_page_view() ) {
 			$this->fetch_started  = microtime( true );
-			$this->fetch_deadline = $this->fetch_started + (float) apply_filters( 'feedzy_feed_fetch_time_budget', 15, $url ) - $this->budget_used;
+			$this->fetch_deadline = $this->fetch_started + $this->page_budget( $url ) - self::$budget_used;
 			add_filter( 'pre_http_request', array( $this, 'stop_request_over_budget' ), 9, 1 );
 			add_action( 'requests-requests.before_redirect', array( $this, 'stop_over_budget' ), 9, 0 );
 			add_action( 'requests-requests.before_request', array( $this, 'cap_request_to_budget' ), 9, 5 );
@@ -2261,7 +2247,7 @@ class Feedzy_Rss_Feeds_Admin extends Feedzy_Rss_Feeds_Admin_Abstract {
 		remove_action( 'http_api_curl', array( $this, 'cap_transfer_to_budget' ), 9 );
 		remove_action( 'requests-request.progress', array( $this, 'stop_over_budget' ), 9 );
 		if ( $this->fetching_feed && 0.0 !== $this->fetch_deadline ) {
-			$this->budget_used += microtime( true ) - $this->fetch_started;
+			self::$budget_used += microtime( true ) - $this->fetch_started;
 		}
 		$this->fetching_feed  = false;
 		$this->pinned_resolve = array();

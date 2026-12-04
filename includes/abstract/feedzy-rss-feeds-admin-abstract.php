@@ -38,6 +38,14 @@ abstract class Feedzy_Rss_Feeds_Admin_Abstract {
 	protected $shortcode_count = 1;
 
 	/**
+	 * Seconds the page-view feed fetches of this request have spent, since they share one budget.
+	 *
+	 * @access   protected
+	 * @var      float $budget_used
+	 */
+	protected static $budget_used = 0.0;
+
+	/**
 	 * Defines the default image to use on RSS Feeds
 	 *
 	 * @since   3.0.0
@@ -782,9 +790,41 @@ abstract class Feedzy_Rss_Feeds_Admin_Abstract {
 			return false;
 		}
 
-		$url = preg_replace( '#^(https?://)[^/@]*@#i', '$1', $url );
+		$url  = preg_replace( '#^(https?://)[^/@]*@#i', '$1', $url );
+		$host = (string) wp_parse_url( $url, PHP_URL_HOST );
+
+		// Once the page view's fetch budget is spent no feed request can be sent, so skip the host name's DNS lookup.
+		if ( '' !== $host && false === filter_var( $host, FILTER_VALIDATE_IP ) && $this->is_page_view() && self::$budget_used >= $this->page_budget( $url ) ) {
+			return in_array( wp_parse_url( $url, PHP_URL_SCHEME ), array( 'http', 'https' ), true );
+		}
 
 		return (bool) wp_http_validate_url( $url );
+	}
+
+	/**
+	 * Whether this request renders a page, as opposed to an import (cron, admin, WP-CLI), which may wait on slow sources.
+	 *
+	 * @return bool
+	 */
+	protected function is_page_view() {
+		return ! ( wp_doing_cron() || is_admin() || ( defined( 'WP_CLI' ) && WP_CLI ) );
+	}
+
+	/**
+	 * Seconds the feed fetches of one page view may take together.
+	 *
+	 * @param string|string[] $url Feed URL or URLs being fetched or validated.
+	 *
+	 * @return float
+	 */
+	protected function page_budget( $url ) {
+		/**
+		 * Filters how long the feed fetches of one page view may take together, across all their feeds, retries and redirects.
+		 *
+		 * @param int|float       $budget Seconds the page view's feed fetches may take. Default 15.
+		 * @param string|string[] $url    Feed URL or URLs being fetched or validated.
+		 */
+		return (float) apply_filters( 'feedzy_feed_fetch_time_budget', 15, $url );
 	}
 
 	/**

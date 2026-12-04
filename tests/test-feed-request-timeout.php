@@ -47,9 +47,9 @@ class Test_Feed_Request_Timeout extends WP_UnitTestCase {
 	 * Start each test as a new page view, with none of the shared fetch budget used.
 	 */
 	private function reset_page_budget(): void {
-		$used = new ReflectionProperty( Feedzy_Rss_Feeds_Admin::class, 'budget_used' );
+		$used = new ReflectionProperty( Feedzy_Rss_Feeds_Admin_Abstract::class, 'budget_used' );
 		$used->setAccessible( true );
-		$used->setValue( Feedzy_Rss_Feeds::instance()->get_admin(), 0.0 );
+		$used->setValue( null, 0.0 );
 	}
 
 	/**
