@@ -28,12 +28,19 @@ class Test_Abstract_Admin extends WP_UnitTestCase {
 		if (!class_exists('SimplePie')) {
 			require_once(ABSPATH . WPINC . '/class-simplepie.php');
 		}
+
+		// Start as a new page view, so feed URL validation is not skipped for a budget earlier tests spent.
+		$used = new ReflectionProperty( Feedzy_Rss_Feeds_Admin_Abstract::class, 'budget_used' );
+		$used->setAccessible( true );
+		$used->setValue( null, 0.0 );
 	}
 
 	/**
 	 * Clean up after tests.
 	 */
 	public function tearDown(): void {
+		remove_filter( 'feedzy_feed_fetch_time_budget', '__return_zero' );
+		remove_filter( 'wp_doing_cron', '__return_true' );
 		parent::tearDown();
 	}
 
@@ -802,4 +809,150 @@ class Test_Abstract_Admin extends WP_UnitTestCase {
 		$this->assertEquals( '', $result );
 	}
 
+
+	/**
+	 * A feed item with one entry, optionally carrying a media thumbnail.
+	 *
+	 * @param string $thumbnail Thumbnail URL, or '' for none.
+	 *
+	 * @return SimplePie_Item|\SimplePie\Item
+	 */
+	private function item_with_thumbnail( string $thumbnail ) {
+		$media = '' === $thumbnail ? '' : '<media:thumbnail url="' . $thumbnail . '" />';
+		$feed  = new SimplePie();
+		$feed->set_raw_data(
+			'<?xml version="1.0" encoding="UTF-8"?>
+			<rss version="2.0" xmlns:media="http://search.yahoo.com/mrss/">
+				<channel>
+					<title>Test Feed</title>
+					<item><title>Test Item</title><description>Test description.</description>' . $media . '</item>
+				</channel>
+			</rss>'
+		);
+		$feed->init();
+
+		return $feed->get_items()[0];
+	}
+
+	/**
+	 * Render the thumbnail of an item for a shortcode, recording the feed URLs the default image filter receives.
+	 *
+	 * @param SimplePie_Item|\SimplePie\Item $item Feed item.
+	 *
+	 * @return array{thumbnail: string, feed_urls: list<string|string[]>}
+	 */
+	private function render_thumbnail( $item ): array {
+		$feed_urls = array();
+		$normalize = function ( $feeds ) use ( &$feed_urls ) {
+			$feed_urls[] = $feeds;
+			return $feeds;
+		};
+		add_filter( 'feedzy_get_feed_url', $normalize, 99 );
+
+		$thumbnail = $this->feedzy_abstract->feedzy_retrieve_image(
+			$item,
+			array(
+				'feeds'   => 'https://93.184.216.34/feed',
+				'default' => '',
+			)
+		);
+		remove_filter( 'feedzy_get_feed_url', $normalize, 99 );
+
+		return array(
+			'thumbnail' => $thumbnail,
+			'feed_urls' => $feed_urls,
+		);
+	}
+
+	/**
+	 * Test an item with its own image does not validate the shortcode's feed URLs, which costs a DNS lookup each.
+	 */
+	public function test_feedzy_retrieve_image_with_item_image_skips_feed_url_normalization(): void {
+		$result = $this->render_thumbnail( $this->item_with_thumbnail( 'https://example.com/thumb.jpg' ) );
+
+		$this->assertSame( 'https://example.com/thumb.jpg', $result['thumbnail'] );
+		$this->assertSame( array(), $result['feed_urls'] );
+	}
+
+	/**
+	 * Test an item without an image still gets the default image for the shortcode's normalized feed URLs.
+	 */
+	public function test_feedzy_retrieve_image_without_item_image_normalizes_feed_urls(): void {
+		$result = $this->render_thumbnail( $this->item_with_thumbnail( '' ) );
+
+		$this->assertCount( 1, $result['feed_urls'] );
+	}
+
+	/**
+	 * A host name that never resolves, so DNS validation always rejects it.
+	 */
+	const UNRESOLVABLE_FEED = 'https://feedzy-host.invalid/feed';
+
+	/**
+	 * Test feed URL normalization starts no host name lookup once the page view's fetch budget is spent.
+	 */
+	public function test_normalize_urls_skips_host_lookup_once_page_budget_spent(): void {
+		add_filter( 'feedzy_feed_fetch_time_budget', '__return_zero' );
+
+		$this->assertSame( self::UNRESOLVABLE_FEED, $this->feedzy_abstract->normalize_urls( self::UNRESOLVABLE_FEED ) );
+	}
+
+	/**
+	 * Test the default image fallback starts no host name lookup once the page view's fetch budget is spent.
+	 */
+	public function test_feedzy_retrieve_image_skips_host_lookup_once_page_budget_spent(): void {
+		add_filter( 'feedzy_feed_fetch_time_budget', '__return_zero' );
+		$feed_urls = '';
+		$record    = function ( $image, $urls ) use ( &$feed_urls ) {
+			$feed_urls = $urls;
+			return $image;
+		};
+		add_filter( 'feedzy_default_image', $record, 99, 2 );
+
+		$this->feedzy_abstract->feedzy_retrieve_image(
+			$this->item_with_thumbnail( '' ),
+			array(
+				'feeds'   => self::UNRESOLVABLE_FEED,
+				'default' => '',
+			)
+		);
+		remove_filter( 'feedzy_default_image', $record, 99 );
+
+		$this->assertSame( self::UNRESOLVABLE_FEED, $feed_urls );
+	}
+
+	/**
+	 * Test feed URL normalization still validates host names while the page view has budget left.
+	 */
+	public function test_normalize_urls_validates_host_while_page_budget_left(): void {
+		$this->assertSame( '', $this->feedzy_abstract->normalize_urls( self::UNRESOLVABLE_FEED ) );
+	}
+
+	/**
+	 * Test an import still validates feed host names, since imports have no page-view budget.
+	 */
+	public function test_normalize_urls_validates_host_on_import(): void {
+		add_filter( 'feedzy_feed_fetch_time_budget', '__return_zero' );
+		add_filter( 'wp_doing_cron', '__return_true' );
+
+		$this->assertSame( '', $this->feedzy_abstract->normalize_urls( self::UNRESOLVABLE_FEED ) );
+	}
+
+	/**
+	 * Test an unsafe port is still rejected once the page view's fetch budget is spent and no lookup is made.
+	 */
+	public function test_normalize_urls_rejects_unsafe_port_once_page_budget_spent(): void {
+		add_filter( 'feedzy_feed_fetch_time_budget', '__return_zero' );
+
+		$this->assertSame( '', $this->feedzy_abstract->normalize_urls( 'http://feedzy-host.invalid:21/feed' ) );
+	}
+
+	/**
+	 * Test a safe port is kept once the page view's fetch budget is spent.
+	 */
+	public function test_normalize_urls_keeps_safe_port_once_page_budget_spent(): void {
+		add_filter( 'feedzy_feed_fetch_time_budget', '__return_zero' );
+
+		$this->assertSame( 'http://feedzy-host.invalid:8080/feed', $this->feedzy_abstract->normalize_urls( 'http://feedzy-host.invalid:8080/feed' ) );
+	}
 }
