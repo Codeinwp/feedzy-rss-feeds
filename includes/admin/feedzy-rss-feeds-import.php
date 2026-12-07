@@ -2117,7 +2117,10 @@ class Feedzy_Rss_Feeds_Import {
 				$is_duplicate_post = $this->is_duplicate_post( $import_post_type, 'feedzy_' . $mark_duplicate_key, $duplicate_tag_value );
 				if ( ! empty( $is_duplicate_post ) ) {
 					// Runs from cron too, so authorize against the job owner rather than the current user.
-					foreach ( $this->get_deletable_posts( $is_duplicate_post, (int) $job->post_author ) as $p ) {
+					$deletable_posts = $this->get_deletable_posts( $is_duplicate_post, (int) $job->post_author );
+					// A copy the owner cannot delete stays, so importing the item again would duplicate it.
+					$is_duplicate = count( $deletable_posts ) < count( $is_duplicate_post );
+					foreach ( $deletable_posts as $p ) {
 						$found_duplicates[ $item_hash ]  = get_post_meta( $p, 'feedzy_' . $mark_duplicate_key, true );
 						$duplicates[ $item['item_url'] ] = $item['item_title'];
 						wp_delete_post( $p, true );
@@ -4228,10 +4231,22 @@ class Feedzy_Rss_Feeds_Import {
 					'posts_per_page' => 999, // phpcs:ignore WordPress.WP.PostsPerPage.posts_per_page_posts_per_page
 				)
 			);
-			if ( ! empty( $imported_post ) ) {
-				foreach ( $this->get_deletable_posts( $imported_post, get_current_user_id() ) as $post_id ) {
-					wp_delete_post( $post_id, true );
-				}
+			// Keeping some posts while resetting the job's tracking would import them again, so purge all or nothing.
+			$kept_count = count( $imported_post ) - count( $this->get_deletable_posts( $imported_post, get_current_user_id() ) );
+			if ( $kept_count > 0 ) {
+				wp_send_json_error(
+					array(
+						'msg' => sprintf(
+							/* translators: %d: number of imported posts the current user cannot delete */
+							_n( '%d imported post cannot be deleted with your account, so nothing was purged.', '%d imported posts cannot be deleted with your account, so nothing was purged.', $kept_count, 'feedzy-rss-feeds' ),
+							$kept_count
+						),
+					),
+					403
+				);
+			}
+			foreach ( $imported_post as $post_id ) {
+				wp_delete_post( $post_id, true );
 			}
 			delete_post_meta( $id, 'import_errors' );
 			delete_post_meta( $id, 'import_info' );

@@ -682,6 +682,15 @@ class Test_Feedzy_Import extends WP_UnitTestCase {
 
 		$this->assertInstanceOf( WP_Post::class, get_post( $admin_post_id ) );
 		$this->assertNull( get_post( $author_post_id ) );
+		$alpha_copies = get_posts(
+			array(
+				'post_type'  => 'post',
+				'fields'     => 'ids',
+				'meta_key'   => 'feedzy_item_url',
+				'meta_value' => 'https://tests.example.com/alpha',
+			)
+		);
+		$this->assertSame( array( $admin_post_id ), $alpha_copies );
 	}
 
 	/**
