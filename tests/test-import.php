@@ -643,6 +643,47 @@ class Test_Feedzy_Import extends WP_UnitTestCase {
 		$this->assertInstanceOf( 'WP_Post', get_post( $imported_post_id ) );
 	}
 
+	public function test_duplicate_removal_keeps_posts_the_job_owner_cannot_delete(): void {
+		$admin_id  = $this->factory->user->create( array( 'role' => 'administrator' ) );
+		$author_id = $this->factory->user->create( array( 'role' => 'author' ) );
+		$import_id = $this->create_import( $author_id );
+		$feed_url  = 'https://93.184.215.14/feedzy-fixture/duplicate-removal?test=' . wp_generate_uuid4();
+		update_post_meta( $import_id, 'source', $feed_url );
+		update_post_meta( $import_id, 'import_post_type', 'post' );
+		update_post_meta( $import_id, 'import_post_title', '[#item_title]' );
+		update_post_meta( $import_id, 'import_post_content', '[#item_content]' );
+		update_post_meta( $import_id, 'import_remove_duplicates', 'yes' );
+
+		$admin_post_id = $this->factory->post->create( array( 'post_author' => $admin_id ) );
+		update_post_meta( $admin_post_id, 'feedzy_item_url', 'https://tests.example.com/alpha' );
+		$author_post_id = $this->factory->post->create( array( 'post_author' => $author_id ) );
+		update_post_meta( $author_post_id, 'feedzy_item_url', 'https://tests.example.com/beta' );
+
+		$mock_feed = function ( $preempt, $args, $url ) use ( $feed_url ) {
+			if ( $url !== $feed_url ) {
+				return $preempt;
+			}
+			return array(
+				'headers'  => array( 'content-type' => 'application/rss+xml; charset=UTF-8' ),
+				'body'     => file_get_contents( __DIR__ . '/fixtures/sample-feed.xml' ),
+				'response' => array( 'code' => 200, 'message' => 'OK' ),
+				'cookies'  => array(),
+				'filename' => '',
+			);
+		};
+		add_filter( 'pre_http_request', $mock_feed, 10, 3 );
+
+		$import = new Feedzy_Rss_Feeds_Import( 'feedzy-rss-feeds', '1.2.0' );
+		$method = new ReflectionMethod( $import, 'run_job_logic' );
+		$method->setAccessible( true );
+		$method->invoke( $import, get_post( $import_id ), 10 );
+
+		remove_filter( 'pre_http_request', $mock_feed, 10 );
+
+		$this->assertInstanceOf( WP_Post::class, get_post( $admin_post_id ) );
+		$this->assertNull( get_post( $author_post_id ) );
+	}
+
 	/**
 	 * Rejects a non-owner Author from clearing another user's import error logs.
 	 */

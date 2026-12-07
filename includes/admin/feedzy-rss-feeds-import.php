@@ -2116,7 +2116,8 @@ class Feedzy_Rss_Feeds_Import {
 				}
 				$is_duplicate_post = $this->is_duplicate_post( $import_post_type, 'feedzy_' . $mark_duplicate_key, $duplicate_tag_value );
 				if ( ! empty( $is_duplicate_post ) ) {
-					foreach ( $is_duplicate_post as $p ) {
+					// Runs from cron too, so authorize against the job owner rather than the current user.
+					foreach ( $this->get_deletable_posts( $is_duplicate_post, (int) $job->post_author ) as $p ) {
 						$found_duplicates[ $item_hash ]  = get_post_meta( $p, 'feedzy_' . $mark_duplicate_key, true );
 						$duplicates[ $item['item_url'] ] = $item['item_title'];
 						wp_delete_post( $p, true );
@@ -4228,7 +4229,7 @@ class Feedzy_Rss_Feeds_Import {
 				)
 			);
 			if ( ! empty( $imported_post ) ) {
-				foreach ( $imported_post as $post_id ) {
+				foreach ( $this->get_deletable_posts( $imported_post, get_current_user_id() ) as $post_id ) {
 					wp_delete_post( $post_id, true );
 				}
 			}
@@ -4348,6 +4349,23 @@ class Feedzy_Rss_Feeds_Import {
 		} finally {
 			remove_filter( 'wp_kses_allowed_html', array( $this, 'allow_iframe_tag' ), 10 );
 		}
+	}
+
+	/**
+	 * Keep only the posts a user may delete.
+	 *
+	 * @param int[] $post_ids Post IDs.
+	 * @param int   $user_id  User ID.
+	 *
+	 * @return int[]
+	 */
+	private function get_deletable_posts( array $post_ids, int $user_id ): array {
+		return array_filter(
+			$post_ids,
+			function ( int $post_id ) use ( $user_id ): bool {
+				return user_can( $user_id, 'delete_post', $post_id );
+			}
+		);
 	}
 
 	/**
