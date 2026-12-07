@@ -4228,7 +4228,7 @@ class Feedzy_Rss_Feeds_Import {
 					'meta_key'       => 'feedzy_job', // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_key
 					'meta_value'     => $id, // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_value
 					'meta_compare'   => '=',
-					'posts_per_page' => 999, // phpcs:ignore WordPress.WP.PostsPerPage.posts_per_page_posts_per_page
+					'posts_per_page' => -1,
 				)
 			);
 			// Keeping some posts while resetting the job's tracking would import them again, so purge all or nothing.
