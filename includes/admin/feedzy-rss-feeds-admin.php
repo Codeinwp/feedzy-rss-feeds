@@ -922,6 +922,31 @@ class Feedzy_Rss_Feeds_Admin extends Feedzy_Rss_Feeds_Admin_Abstract {
 	}
 
 	/**
+	 * Require the edit capability on a feed group or import before it can be deleted.
+	 *
+	 * Deletion maps to core post caps, while editing feed groups needs admin-only caps.
+	 *
+	 * @param string[] $caps    Primitive capabilities required for the checked capability.
+	 * @param string   $cap     Capability being checked.
+	 * @param int      $user_id User ID.
+	 * @param mixed[]  $args    Extra arguments; the first is the post ID for post capabilities.
+	 *
+	 * @return string[]
+	 */
+	public function require_edit_to_delete( array $caps, string $cap, $user_id, array $args ): array {
+		if ( 'delete_post' !== $cap || empty( $args[0] ) ) {
+			return $caps;
+		}
+
+		$post = get_post( $args[0] );
+		if ( ! $post || ! in_array( $post->post_type, array( 'feedzy_categories', 'feedzy_imports' ), true ) ) {
+			return $caps;
+		}
+
+		return array_merge( $caps, map_meta_cap( 'edit_post', $user_id, $post->ID ) );
+	}
+
+	/**
 	 * Method to add a meta box to `feedzy_categories`
 	 * custom post type.
 	 *

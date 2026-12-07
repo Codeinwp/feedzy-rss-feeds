@@ -109,10 +109,31 @@ class Test_Feed_Source_Abilities extends WP_UnitTestCase {
 	public function test_editor_cannot_delete_administrator_feed_source(): void {
 		$id = $this->seed_feed_source( $this->feeds[0] );
 		wp_set_current_user( self::factory()->user->create( array( 'role' => 'editor' ) ) );
+		$this->setExpectedIncorrectUsage( 'WP_Ability::execute' );
 		$result = wp_get_ability( 'feedzy/delete-feed-source' )->execute( array( 'id' => $id, 'force' => true ) );
-		$this->assertFalse( $result['success'] );
-		$this->assertSame( 'feedzy_forbidden', $result['error']['code'] );
+		$this->assertWPError( $result );
 		$this->assertSame( 'publish', get_post_status( $id ) );
+	}
+
+	public function test_editor_cannot_delete_administrator_feed_source_over_rest(): void {
+		$id = $this->seed_feed_source( $this->feeds[0] );
+		wp_set_current_user( self::factory()->user->create( array( 'role' => 'editor' ) ) );
+		$request = new WP_REST_Request( 'DELETE', '/wp/v2/feedzy_categories/' . $id );
+		$request->set_param( 'force', true );
+		$response = rest_do_request( $request );
+		$this->assertSame( 403, $response->get_status() );
+		$this->assertSame( 'publish', get_post_status( $id ) );
+	}
+
+	public function test_user_without_edit_rights_cannot_delete_import(): void {
+		$id   = self::factory()->post->create( array( 'post_type' => 'feedzy_imports', 'post_status' => 'publish' ) );
+		$user = new WP_User( self::factory()->user->create( array( 'role' => 'editor' ) ) );
+		$user->add_cap( 'edit_others_posts', false );
+		wp_set_current_user( $user->ID );
+		$this->setExpectedIncorrectUsage( 'WP_Ability::execute' );
+		$result = wp_get_ability( 'feedzy/delete-import' )->execute( array( 'id' => $id ) );
+		$this->assertWPError( $result );
+		$this->assertInstanceOf( WP_Post::class, get_post( $id ) );
 	}
 
 	public function test_invalid_feed_is_filtered_individually(): void {
