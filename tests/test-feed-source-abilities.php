@@ -106,6 +106,15 @@ class Test_Feed_Source_Abilities extends WP_UnitTestCase {
 		$this->assertSame( 'trash', get_post_status( $id ) );
 	}
 
+	public function test_editor_cannot_delete_administrator_feed_source(): void {
+		$id = $this->seed_feed_source( $this->feeds[0] );
+		wp_set_current_user( self::factory()->user->create( array( 'role' => 'editor' ) ) );
+		$result = wp_get_ability( 'feedzy/delete-feed-source' )->execute( array( 'id' => $id, 'force' => true ) );
+		$this->assertFalse( $result['success'] );
+		$this->assertSame( 'feedzy_forbidden', $result['error']['code'] );
+		$this->assertSame( 'publish', get_post_status( $id ) );
+	}
+
 	public function test_invalid_feed_is_filtered_individually(): void {
 		$input   = $this->feeds;
 		$input[] = 'https://93.184.215.14/feedzy-fixture/invalid';

@@ -58,7 +58,8 @@ class Feedzy_Rss_Feeds_Ability_Delete_Feed_Source extends Feedzy_Rss_Feeds_Abili
 
 		$post_type = get_post_type_object( 'feedzy_categories' );
 		$cap       = ( $post_type && isset( $post_type->cap->delete_post ) ) ? $post_type->cap->delete_post : 'edit_posts';
-		if ( ! current_user_can( $cap, $post_id ) ) {
+		// Deleting others' groups maps to core post caps, so also require the group's edit cap.
+		if ( ! current_user_can( 'edit_post', $post_id ) || ! current_user_can( $cap, $post_id ) ) {
 			return Feedzy_Rss_Feeds_Ability_Helpers::error(
 				'feedzy_forbidden',
 				__( 'You do not have permission to do this.', 'feedzy-rss-feeds' ),
