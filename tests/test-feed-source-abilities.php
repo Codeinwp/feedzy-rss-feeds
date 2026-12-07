@@ -98,6 +98,14 @@ class Test_Feed_Source_Abilities extends WP_UnitTestCase {
 		$this->assertSame( 'Renamed group', $data['title'] );
 	}
 
+	public function test_administrator_can_trash_feed_source(): void {
+		$id   = $this->seed_feed_source( $this->feeds[0] );
+		$data = $this->execute_ability( 'delete-feed-source', array( 'id' => $id ) );
+		$this->assertTrue( $data['deleted'] );
+		$this->assertTrue( $data['trashed'] );
+		$this->assertSame( 'trash', get_post_status( $id ) );
+	}
+
 	public function test_invalid_feed_is_filtered_individually(): void {
 		$input   = $this->feeds;
 		$input[] = 'https://93.184.215.14/feedzy-fixture/invalid';
