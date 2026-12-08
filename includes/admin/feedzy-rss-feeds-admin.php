@@ -2491,16 +2491,7 @@ class Feedzy_Rss_Feeds_Admin extends Feedzy_Rss_Feeds_Admin_Abstract {
 
 		switch ( $post_action ) {
 			case 'validate_clean':
-				// remove invalid URLs from this category.
-				$urls    = get_post_meta( $post_id, 'feedzy_category_feed', true );
-				$return  = $this->check_source_validity( $urls, $post_id, false, null );
-				$valid   = $return['valid'];
-				$invalid = $return['invalid'];
-				if ( ! empty( $valid ) ) {
-					remove_filter( 'update_post_metadata', array( $this, 'validate_category_feeds' ) );
-					update_post_meta( $post_id, 'feedzy_category_feed', implode( ', ', $valid ) );
-				}
-				wp_send_json_success( array( 'invalid' => count( $invalid ) ) );
+				$this->validate_clean_category( (int) $post_id );
 				break;
 			case 'validate_feeds_group':
 				$feeds = isset( $_POST['feeds'] ) ? sanitize_textarea_field( wp_unslash( $_POST['feeds'] ) ) : '';
@@ -2521,6 +2512,29 @@ class Feedzy_Rss_Feeds_Admin extends Feedzy_Rss_Feeds_Admin_Abstract {
 					)
 				);
 		}
+	}
+
+	/**
+	 * Remove invalid feed URLs from a feed group and report how many were removed.
+	 *
+	 * @param int $post_id Feed group post ID.
+	 *
+	 * @return void
+	 */
+	private function validate_clean_category( int $post_id ): void {
+		if ( 'feedzy_categories' !== get_post_type( $post_id ) || ! current_user_can( 'edit_post', $post_id ) ) {
+			wp_send_json_error( array( 'msg' => __( 'You do not have permission to do this.', 'feedzy-rss-feeds' ) ), 403 );
+		}
+
+		$urls    = get_post_meta( $post_id, 'feedzy_category_feed', true );
+		$return  = $this->check_source_validity( $urls, $post_id, false, null );
+		$valid   = $return['valid'];
+		$invalid = $return['invalid'];
+		if ( ! empty( $valid ) ) {
+			remove_filter( 'update_post_metadata', array( $this, 'validate_category_feeds' ) );
+			update_post_meta( $post_id, 'feedzy_category_feed', implode( ', ', $valid ) );
+		}
+		wp_send_json_success( array( 'invalid' => count( $invalid ) ) );
 	}
 
 	/**
