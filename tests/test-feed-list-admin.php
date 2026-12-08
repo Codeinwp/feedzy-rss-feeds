@@ -148,6 +148,22 @@ class Test_Feed_List_Admin extends WP_UnitTestCase {
 		$this->assertFalse( $response['success'] );
 	}
 
+	public function test_validate_feeds_group_leaves_another_users_import_unchanged(): void {
+		$import_id = self::factory()->post->create( array( 'post_type' => 'feedzy_imports', 'post_status' => 'publish' ) );
+		$user      = new WP_User( self::factory()->user->create( array( 'role' => 'author' ) ) );
+		$user->add_cap( 'edit_feedzy_categories' );
+		wp_set_current_user( $user->ID );
+
+		$response = $this->ajax_request(
+			'feedzy_categories',
+			FEEDZY_NAME,
+			array( '_action' => 'validate_feeds_group', 'feeds' => $this->feeds[0], 'id' => $import_id )
+		);
+
+		$this->assertTrue( $response['success'] );
+		$this->assertSame( '', get_post_meta( $import_id, '__feedzy_source_type', true ) );
+	}
+
 	public function test_wizard_draft_page_leaves_another_users_demo_page_unchanged(): void {
 		$page_id = self::factory()->post->create(
 			array(
