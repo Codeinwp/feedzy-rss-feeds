@@ -4715,6 +4715,8 @@ class Feedzy_Rss_Feeds_Import {
 
 		$post_title = __( 'Setup Wizard', 'feedzy-rss-feeds' );
 		$job_id     = post_exists( $post_title, '', '', 'feedzy_imports' );
+		// The lookup matches by title only, so the found import may belong to another user.
+		feedzy_require_edit_post( (int) $job_id );
 
 		$response = array(
 			'status' => 0,

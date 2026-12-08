@@ -3126,7 +3126,9 @@ class Feedzy_Rss_Feeds_Admin extends Feedzy_Rss_Feeds_Admin_Abstract {
 		}
 		$post_title = __( 'Feedzy Demo Page', 'feedzy-rss-feeds' );
 		$page_id    = post_exists( $post_title, '', '', 'page' );
-		$args       = array(
+		// The lookup matches by title only, so the found page may belong to another user.
+		feedzy_require_edit_post( (int) $page_id );
+		$args = array(
 			'post_type'    => 'page',
 			'post_title'   => $post_title,
 			'post_content' => $add_basic_shortcode ? $basic_shortcode : '',

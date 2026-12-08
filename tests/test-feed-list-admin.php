@@ -131,4 +131,28 @@ class Test_Feed_List_Admin extends WP_UnitTestCase {
 		$blocks = parse_blocks( get_post_field( 'post_content', $page->ID ) );
 		$this->assertSame( $feeds, $blocks[0]['attrs']['feed']['source'] );
 	}
+
+	public function test_wizard_draft_page_leaves_another_users_demo_page_unchanged(): void {
+		$page_id = self::factory()->post->create(
+			array(
+				'post_type'    => 'page',
+				'post_title'   => 'Feedzy Demo Page',
+				'post_status'  => 'publish',
+				'post_content' => 'Administrator content',
+			)
+		);
+		update_post_meta( $page_id, 'feedzy_demo_meta', 'kept' );
+		wp_set_current_user( self::factory()->user->create( array( 'role' => 'author' ) ) );
+
+		$response = $this->ajax_request(
+			'feedzy_wizard_step_process',
+			FEEDZY_BASEFILE,
+			array( 'step' => 'create_draft_page', 'add_basic_shortcode' => 'true', 'basic_shortcode' => '[feedzy-rss]' )
+		);
+
+		$this->assertSame( 'publish', get_post_status( $page_id ) );
+		$this->assertSame( 'Administrator content', get_post_field( 'post_content', $page_id ) );
+		$this->assertSame( 'kept', get_post_meta( $page_id, 'feedzy_demo_meta', true ) );
+		$this->assertFalse( $response['success'] );
+	}
 }

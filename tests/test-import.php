@@ -693,6 +693,33 @@ class Test_Feedzy_Import extends WP_UnitTestCase {
 		$this->assertSame( array( $admin_post_id ), $alpha_copies );
 	}
 
+	public function test_wizard_import_leaves_another_users_wizard_import_unchanged(): void {
+		$admin_id  = $this->factory->user->create( array( 'role' => 'administrator' ) );
+		$author_id = $this->factory->user->create( array( 'role' => 'author' ) );
+		$import_id = $this->factory->post->create(
+			array(
+				'post_type'   => 'feedzy_imports',
+				'post_title'  => 'Setup Wizard',
+				'post_status' => 'publish',
+				'post_author' => $admin_id,
+			)
+		);
+		update_post_meta( $import_id, 'source', 'https://example.com/admin-feed' );
+		update_option( 'feedzy_wizard_data', array( 'feed' => 'https://example.com/author-feed' ) );
+
+		wp_set_current_user( $author_id );
+		$response = $this->do_feedzy_ajax(
+			array(
+				'_action'     => 'wizard_import_feed',
+				'post_type'   => 'post',
+				'post_status' => 'publish',
+			)
+		);
+
+		$this->assertSame( 'https://example.com/admin-feed', get_post_meta( $import_id, 'source', true ) );
+		$this->assertFalse( $response['success'] );
+	}
+
 	/**
 	 * Rejects a non-owner Author from clearing another user's import error logs.
 	 */
