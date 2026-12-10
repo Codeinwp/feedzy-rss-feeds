@@ -4581,6 +4581,16 @@ class Feedzy_Rss_Feeds_Import {
 		$feedzy_job = get_post( $feedzy_job_id );
 
 		if ( $feedzy_job ) {
+			$post_type_object = get_post_type_object( $feedzy_job->post_type );
+			if (
+				'feedzy_imports' !== $feedzy_job->post_type ||
+				null === $post_type_object ||
+				! current_user_can( 'edit_post', $feedzy_job_id ) ||
+				! current_user_can( $post_type_object->cap->create_posts )
+			) {
+				wp_die( esc_html__( 'You do not have permission to do this.', 'feedzy-rss-feeds' ), '', array( 'response' => 403 ) );
+			}
+
 			$current_user    = wp_get_current_user();
 			$new_post_author = $current_user->ID;
 
@@ -4738,6 +4748,11 @@ class Feedzy_Rss_Feeds_Import {
 	private function wizard_import_feed() {
 		check_ajax_referer( FEEDZY_BASEFILE, 'security' );
 
+		// Same capability as the Setup Wizard screen: this step reads and writes the site-wide wizard state.
+		if ( ! current_user_can( 'manage_options' ) ) {
+			wp_send_json_error( array( 'msg' => __( 'You do not have permission to do this.', 'feedzy-rss-feeds' ) ), 403 );
+		}
+
 		$post_type                = ! empty( $_POST['post_type'] ) ? sanitize_text_field( wp_unslash( $_POST['post_type'] ) ) : '';
 		$post_status              = ! empty( $_POST['post_status'] ) ? sanitize_text_field( wp_unslash( $_POST['post_status'] ) ) : '';
 		$fallback_image           = ! empty( $_POST['fallback_image'] ) ? sanitize_text_field( wp_unslash( $_POST['fallback_image'] ) ) : '';
@@ -4749,7 +4764,7 @@ class Feedzy_Rss_Feeds_Import {
 		$post_title = __( 'Setup Wizard', 'feedzy-rss-feeds' );
 		$job_id     = post_exists( $post_title, '', '', 'feedzy_imports' );
 		// The lookup matches by title only, so the found import may belong to another user.
-		feedzy_require_edit_post( (int) $job_id );
+		feedzy_require_edit_post( (int) $job_id, 'feedzy_imports' );
 
 		$response = array(
 			'status' => 0,

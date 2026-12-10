@@ -185,6 +185,6 @@ class Test_Feed_List_Admin extends WP_UnitTestCase {
 		$this->assertSame( 'publish', get_post_status( $page_id ) );
 		$this->assertSame( 'Administrator content', get_post_field( 'post_content', $page_id ) );
 		$this->assertSame( 'kept', get_post_meta( $page_id, 'feedzy_demo_meta', true ) );
-		$this->assertFalse( $response['success'] );
+		$this->assertSame( array( 'status' => 0 ), $response );
 	}
 }

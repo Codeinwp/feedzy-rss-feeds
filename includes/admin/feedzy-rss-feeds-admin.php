@@ -2802,7 +2802,8 @@ class Feedzy_Rss_Feeds_Admin extends Feedzy_Rss_Feeds_Admin_Abstract {
 	 * Setup wizard process.
 	 */
 	public function feedzy_wizard_step_process() {
-		if ( ! feedzy_current_user_can() ) {
+		// Same capability as the Setup Wizard screen: the steps write the site-wide wizard state.
+		if ( ! current_user_can( 'manage_options' ) ) {
 			return wp_send_json( array( 'status' => 0 ) );
 		}
 
@@ -3235,7 +3236,7 @@ class Feedzy_Rss_Feeds_Admin extends Feedzy_Rss_Feeds_Admin_Abstract {
 		$post_title = __( 'Feedzy Demo Page', 'feedzy-rss-feeds' );
 		$page_id    = post_exists( $post_title, '', '', 'page' );
 		// The lookup matches by title only, so the found page may belong to another user.
-		feedzy_require_edit_post( (int) $page_id );
+		feedzy_require_edit_post( (int) $page_id, 'page' );
 		$args = array(
 			'post_type'    => 'page',
 			'post_title'   => $post_title,
@@ -3841,6 +3842,11 @@ class Feedzy_Rss_Feeds_Admin extends Feedzy_Rss_Feeds_Admin_Abstract {
 				! wp_verify_nonce( sanitize_text_field( wp_unslash( $_POST['nonce'] ) ), FEEDZY_BASEFILE )
 			) {
 				wp_send_json_error( array( 'message' => __( 'Security check failed.', 'feedzy-rss-feeds' ) ) );
+			}
+
+			// The Feedzy blocks also run in the block Widgets editor, which requires edit_theme_options.
+			if ( ! current_user_can( 'edit_posts' ) && ! current_user_can( 'edit_theme_options' ) ) {
+				wp_send_json_error( array( 'message' => __( 'You do not have permission to do this.', 'feedzy-rss-feeds' ) ), 403 );
 			}
 
 			$feed_urls = isset( $_POST['feed_url'] ) ? sanitize_text_field( wp_unslash( $_POST['feed_url'] ) ) : '';
