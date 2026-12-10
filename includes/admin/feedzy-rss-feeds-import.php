@@ -3120,12 +3120,17 @@ class Feedzy_Rss_Feeds_Import {
 	 * @return string
 	 */
 	private function get_file_type_by_url( $url ) {
-		$response = array();
-		if ( function_exists( 'vip_safe_wp_remote_get' ) ) {
-			$response = vip_safe_wp_remote_get( $url );
-		} else {
-			// phpcs:ignore WordPressVIPMinimum.Functions.RestrictedFunctions.wp_remote_get_wp_remote_get
-			$response = wp_remote_get( $url );
+		$admin = Feedzy_Rss_Feeds::instance()->get_admin();
+		$admin->add_url_guards();
+		try {
+			if ( function_exists( 'vip_safe_wp_remote_get' ) ) {
+				$response = vip_safe_wp_remote_get( $url );
+			} else {
+				// phpcs:ignore WordPressVIPMinimum.Functions.RestrictedFunctions.wp_remote_get_wp_remote_get
+				$response = wp_remote_get( $url );
+			}
+		} finally {
+			$admin->remove_url_guards();
 		}
 
 		// wp_remote_retrieve_header can return an array if there are multiple headers with the same name.
@@ -3493,7 +3498,13 @@ class Feedzy_Rss_Feeds_Import {
 
 				$file_array     = array();
 				$img_source_url = trim( $img_source_url, chr( 0xC2 ) . chr( 0xA0 ) );
-				$local_file     = download_url( $img_source_url );
+				$admin          = Feedzy_Rss_Feeds::instance()->get_admin();
+				$admin->add_url_guards();
+				try {
+					$local_file = download_url( $img_source_url );
+				} finally {
+					$admin->remove_url_guards();
+				}
 				if ( is_wp_error( $local_file ) ) {
 					Feedzy_Rss_Feeds_Log::error(
 						// translators: %s is the image source URL.

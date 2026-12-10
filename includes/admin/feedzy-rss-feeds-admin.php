@@ -57,6 +57,15 @@ class Feedzy_Rss_Feeds_Admin extends Feedzy_Rss_Feeds_Admin_Abstract {
 	private $pinned_resolve = array();
 
 	/**
+	 * Socket the request being sent may use if Requests picks the Fsockopen transport:
+	 * "tcp://ip:port" for a pinned HTTP request, '' to keep the socket Requests built, null to refuse it.
+	 *
+	 * @access   private
+	 * @var      string|null $fsockopen_socket
+	 */
+	private $fsockopen_socket = null;
+
+	/**
 	 * Whether a feed is being fetched, between pre_http_setup() and post_http_teardown().
 	 *
 	 * @access   private
@@ -1749,7 +1758,6 @@ class Feedzy_Rss_Feeds_Admin extends Feedzy_Rss_Feeds_Admin_Abstract {
 
 		$this->fetching_feed  = true;
 		$this->fetch_deadline = 0.0;
-		$this->pinned_resolve = array();
 
 		if ( $this->is_page_view() ) {
 			$this->fetch_started  = microtime( true );
@@ -1761,12 +1769,42 @@ class Feedzy_Rss_Feeds_Admin extends Feedzy_Rss_Feeds_Admin_Abstract {
 			add_action( 'requests-request.progress', array( $this, 'stop_over_budget' ), 9, 0 );
 		}
 
-		// Validate the request URL and any redirects to ensure they are publicly routable.
+		$this->add_url_guards();
+	}
+
+	/**
+	 * Restricts every HTTP request, and each redirect it follows, to publicly routable addresses
+	 * until remove_url_guards() runs.
+	 *
+	 * @return void
+	 */
+	public function add_url_guards() {
+		$this->pinned_resolve = array();
+
 		add_filter( 'pre_http_request', array( $this, 'validate_unsafe_request' ), 10, 3 );
 		add_action( 'requests-requests.before_redirect', array( $this, 'validate_redirect' ) );
 
-		// Pin the connection to a validated address if the request URL resolves to one or more publicly routable addresses.
+		// Pin the connection to the validated address, so a second DNS lookup cannot point it elsewhere.
 		add_action( 'http_api_curl', array( $this, 'pin_curl_resolve' ), 10, 3 );
+		add_action( 'requests-requests.before_request', array( $this, 'plan_fsockopen_socket' ), 10, 5 );
+		add_action( 'requests-fsockopen.before_request', array( $this, 'refuse_unpinned_fsockopen' ), 10, 0 );
+		add_action( 'requests-fsockopen.remote_socket', array( $this, 'pin_fsockopen_socket' ) );
+	}
+
+	/**
+	 * Lifts the restriction added by add_url_guards().
+	 *
+	 * @return void
+	 */
+	public function remove_url_guards() {
+		remove_filter( 'pre_http_request', array( $this, 'validate_unsafe_request' ), 10 );
+		remove_action( 'requests-requests.before_redirect', array( $this, 'validate_redirect' ) );
+		remove_action( 'http_api_curl', array( $this, 'pin_curl_resolve' ), 10 );
+		remove_action( 'requests-requests.before_request', array( $this, 'plan_fsockopen_socket' ), 10 );
+		remove_action( 'requests-fsockopen.before_request', array( $this, 'refuse_unpinned_fsockopen' ), 10 );
+		remove_action( 'requests-fsockopen.remote_socket', array( $this, 'pin_fsockopen_socket' ) );
+		$this->pinned_resolve   = array();
+		$this->fsockopen_socket = null;
 	}
 
 	/**
@@ -2035,6 +2073,67 @@ class Feedzy_Rss_Feeds_Admin extends Feedzy_Rss_Feeds_Admin_Abstract {
 	}
 
 	/**
+	 * Decides which socket a request, or redirect hop, may use if it is sent over Fsockopen,
+	 * which resolves the host again and fires no http_api_curl.
+	 *
+	 * Only direct HTTP is pinned: a proxied request connects to the proxy, which resolves the host,
+	 * and an HTTPS socket pointed at an IP loses SNI, which CDN-hosted feeds need.
+	 *
+	 * @param string                      $url     Request URL.
+	 * @param array<string, string>       $headers Request headers.
+	 * @param array<string, mixed>|string $data    Request body.
+	 * @param string                      $type    HTTP method.
+	 * @param array<string, mixed>        $options Requests options.
+	 *
+	 * @return void
+	 */
+	public function plan_fsockopen_socket( $url, $headers, $data, $type, $options ) {
+		$this->fsockopen_socket = '';
+
+		$parts  = wp_parse_url( (string) $url );
+		$scheme = strtolower( isset( $parts['scheme'] ) ? $parts['scheme'] : '' );
+
+		if ( ! empty( $options['proxy'] ) || 'http' !== $scheme ) {
+			return;
+		}
+
+		$port    = $this->get_url_port( (array) $parts, $scheme );
+		$address = strtolower( trim( isset( $parts['host'] ) ? $parts['host'] : '', '.' ) ) . ':' . $port;
+
+		// Pinned entries read "host:port:ip".
+		$this->fsockopen_socket = isset( $this->pinned_resolve[ $address ] )
+			? 'tcp://' . substr( $this->pinned_resolve[ $address ], strlen( $address ) + 1 ) . ':' . $port
+			: null;
+	}
+
+	/**
+	 * Refuses a Fsockopen HTTP request that cannot be tied to its validated address, before Requests opens the socket.
+	 *
+	 * @return void
+	 *
+	 * @throws \WpOrg\Requests\Exception When the request cannot be pinned (WP 6.2+).
+	 * @throws \Requests_Exception When the request cannot be pinned (WP < 6.2).
+	 */
+	public function refuse_unpinned_fsockopen() {
+		if ( null === $this->fsockopen_socket ) {
+			$this->abort_request( __( 'Invalid feed URL.', 'feedzy-rss-feeds' ), 'feedzy.unpinned_connection' );
+		}
+	}
+
+	/**
+	 * Connects a Fsockopen HTTP request to its validated address.
+	 *
+	 * @param string $remote_socket Socket Requests is about to open, "tcp://host:port" or "ssl://host:port".
+	 *
+	 * @return void
+	 */
+	public function pin_fsockopen_socket( &$remote_socket ) {
+		if ( ! empty( $this->fsockopen_socket ) ) {
+			$remote_socket = $this->fsockopen_socket;
+		}
+	}
+
+	/**
 	 * Resolves a hostname (or IP literal) to every IPv4/IPv6 address it maps to.
 	 *
 	 * @param string $host The hostname or IP literal.
@@ -2178,19 +2277,16 @@ class Feedzy_Rss_Feeds_Admin extends Feedzy_Rss_Feeds_Admin_Abstract {
 	}
 
 	/**
-	 * Add additional HTTP request args.
+	 * Adjusts the arguments of feed requests, between pre_http_setup() and post_http_teardown().
 	 *
-	 * @param array $args HTTP request arguments.
-	 * @return array
+	 * @param array<string, mixed> $args HTTP request arguments.
+	 * @return array<string, mixed>
 	 */
 	public function http_request_args( $args ) {
-		// allow private IPs.
+		// The URL and its redirects are checked by validate_unsafe_request() and validate_redirect() instead.
 		$args['reject_unsafe_urls'] = false;
 		// allow SSLs to go through without certificate verification.
 		$args['sslverify'] = false;
-		if ( ! $this->fetching_feed ) {
-			return $args;
-		}
 
 		// Imports may wait on slow sources; page views get what is left of the fetch budget.
 		if ( 0.0 === $this->fetch_deadline ) {
@@ -2263,9 +2359,8 @@ class Feedzy_Rss_Feeds_Admin extends Feedzy_Rss_Feeds_Admin_Abstract {
 	 */
 	public function post_http_teardown( $url ) {
 		remove_filter( 'http_headers_useragent', array( $this, 'add_user_agent' ) );
-		remove_filter( 'pre_http_request', array( $this, 'validate_unsafe_request' ), 10 );
-		remove_action( 'requests-requests.before_redirect', array( $this, 'validate_redirect' ) );
-		remove_action( 'http_api_curl', array( $this, 'pin_curl_resolve' ), 10 );
+		remove_filter( 'http_request_args', array( $this, 'http_request_args' ) );
+		$this->remove_url_guards();
 		remove_filter( 'pre_http_request', array( $this, 'stop_request_over_budget' ), 9 );
 		remove_action( 'requests-requests.before_redirect', array( $this, 'stop_over_budget' ), 9 );
 		remove_action( 'requests-requests.before_request', array( $this, 'cap_request_to_budget' ), 9 );
@@ -2274,8 +2369,7 @@ class Feedzy_Rss_Feeds_Admin extends Feedzy_Rss_Feeds_Admin_Abstract {
 		if ( $this->fetching_feed && 0.0 !== $this->fetch_deadline ) {
 			self::$budget_used += microtime( true ) - $this->fetch_started;
 		}
-		$this->fetching_feed  = false;
-		$this->pinned_resolve = array();
+		$this->fetching_feed = false;
 	}
 
 	/**

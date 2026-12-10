@@ -631,16 +631,6 @@ parameters:
 			path: includes/admin/feedzy-rss-feeds-admin.php
 
 		-
-			message: "#^Method Feedzy_Rss_Feeds_Admin\\:\\:http_request_args\\(\\) has parameter \\$args with no value type specified in iterable type array\\.$#"
-			count: 1
-			path: includes/admin/feedzy-rss-feeds-admin.php
-
-		-
-			message: "#^Method Feedzy_Rss_Feeds_Admin\\:\\:http_request_args\\(\\) return type has no value type specified in iterable type array\\.$#"
-			count: 1
-			path: includes/admin/feedzy-rss-feeds-admin.php
-
-		-
 			message: "#^Method Feedzy_Rss_Feeds_Admin\\:\\:plugin_actions\\(\\) has parameter \\$actions with no value type specified in iterable type array\\.$#"
 			count: 1
 			path: includes/admin/feedzy-rss-feeds-admin.php
