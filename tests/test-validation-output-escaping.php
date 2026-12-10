@@ -87,6 +87,7 @@ class Test_Validation_Output_Escaping extends WP_UnitTestCase {
 			}
 		};
 
+		wp_set_current_user( self::factory()->user->create( array( 'role' => 'contributor' ) ) );
 		$_POST['nonce']    = wp_create_nonce( FEEDZY_BASEFILE );
 		$_POST['feed_url'] = 'https://example.com/feed';
 
