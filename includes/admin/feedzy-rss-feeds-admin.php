@@ -1749,7 +1749,6 @@ class Feedzy_Rss_Feeds_Admin extends Feedzy_Rss_Feeds_Admin_Abstract {
 
 		$this->fetching_feed  = true;
 		$this->fetch_deadline = 0.0;
-		$this->pinned_resolve = array();
 
 		if ( $this->is_page_view() ) {
 			$this->fetch_started  = microtime( true );
@@ -1761,12 +1760,35 @@ class Feedzy_Rss_Feeds_Admin extends Feedzy_Rss_Feeds_Admin_Abstract {
 			add_action( 'requests-request.progress', array( $this, 'stop_over_budget' ), 9, 0 );
 		}
 
-		// Validate the request URL and any redirects to ensure they are publicly routable.
+		$this->add_url_guards();
+	}
+
+	/**
+	 * Restricts every HTTP request, and each redirect it follows, to publicly routable addresses
+	 * until remove_url_guards() runs.
+	 *
+	 * @return void
+	 */
+	public function add_url_guards() {
+		$this->pinned_resolve = array();
+
 		add_filter( 'pre_http_request', array( $this, 'validate_unsafe_request' ), 10, 3 );
 		add_action( 'requests-requests.before_redirect', array( $this, 'validate_redirect' ) );
 
-		// Pin the connection to a validated address if the request URL resolves to one or more publicly routable addresses.
+		// Pin the connection to the validated address, so a second DNS lookup cannot point it elsewhere.
 		add_action( 'http_api_curl', array( $this, 'pin_curl_resolve' ), 10, 3 );
+	}
+
+	/**
+	 * Lifts the restriction added by add_url_guards().
+	 *
+	 * @return void
+	 */
+	public function remove_url_guards() {
+		remove_filter( 'pre_http_request', array( $this, 'validate_unsafe_request' ), 10 );
+		remove_action( 'requests-requests.before_redirect', array( $this, 'validate_redirect' ) );
+		remove_action( 'http_api_curl', array( $this, 'pin_curl_resolve' ), 10 );
+		$this->pinned_resolve = array();
 	}
 
 	/**
@@ -2178,19 +2200,16 @@ class Feedzy_Rss_Feeds_Admin extends Feedzy_Rss_Feeds_Admin_Abstract {
 	}
 
 	/**
-	 * Add additional HTTP request args.
+	 * Adjusts the arguments of feed requests, between pre_http_setup() and post_http_teardown().
 	 *
-	 * @param array $args HTTP request arguments.
-	 * @return array
+	 * @param array<string, mixed> $args HTTP request arguments.
+	 * @return array<string, mixed>
 	 */
 	public function http_request_args( $args ) {
-		// allow private IPs.
+		// The URL and its redirects are checked by validate_unsafe_request() and validate_redirect() instead.
 		$args['reject_unsafe_urls'] = false;
 		// allow SSLs to go through without certificate verification.
 		$args['sslverify'] = false;
-		if ( ! $this->fetching_feed ) {
-			return $args;
-		}
 
 		// Imports may wait on slow sources; page views get what is left of the fetch budget.
 		if ( 0.0 === $this->fetch_deadline ) {
@@ -2263,9 +2282,8 @@ class Feedzy_Rss_Feeds_Admin extends Feedzy_Rss_Feeds_Admin_Abstract {
 	 */
 	public function post_http_teardown( $url ) {
 		remove_filter( 'http_headers_useragent', array( $this, 'add_user_agent' ) );
-		remove_filter( 'pre_http_request', array( $this, 'validate_unsafe_request' ), 10 );
-		remove_action( 'requests-requests.before_redirect', array( $this, 'validate_redirect' ) );
-		remove_action( 'http_api_curl', array( $this, 'pin_curl_resolve' ), 10 );
+		remove_filter( 'http_request_args', array( $this, 'http_request_args' ) );
+		$this->remove_url_guards();
 		remove_filter( 'pre_http_request', array( $this, 'stop_request_over_budget' ), 9 );
 		remove_action( 'requests-requests.before_redirect', array( $this, 'stop_over_budget' ), 9 );
 		remove_action( 'requests-requests.before_request', array( $this, 'cap_request_to_budget' ), 9 );
@@ -2274,8 +2292,7 @@ class Feedzy_Rss_Feeds_Admin extends Feedzy_Rss_Feeds_Admin_Abstract {
 		if ( $this->fetching_feed && 0.0 !== $this->fetch_deadline ) {
 			self::$budget_used += microtime( true ) - $this->fetch_started;
 		}
-		$this->fetching_feed  = false;
-		$this->pinned_resolve = array();
+		$this->fetching_feed = false;
 	}
 
 	/**
