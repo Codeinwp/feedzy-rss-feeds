@@ -702,7 +702,7 @@ parameters:
 
 		-
 			message: "#^Unreachable statement \\- code above always terminates\\.$#"
-			count: 3
+			count: 2
 			path: includes/admin/feedzy-rss-feeds-admin.php
 
 		-

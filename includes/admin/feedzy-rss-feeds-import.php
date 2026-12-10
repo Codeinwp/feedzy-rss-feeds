@@ -2138,7 +2138,11 @@ class Feedzy_Rss_Feeds_Import {
 				}
 				$is_duplicate_post = $this->is_duplicate_post( $import_post_type, 'feedzy_' . $mark_duplicate_key, $duplicate_tag_value );
 				if ( ! empty( $is_duplicate_post ) ) {
-					foreach ( $is_duplicate_post as $p ) {
+					// Runs from cron too, so authorize against the job owner rather than the current user.
+					$deletable_posts = $this->get_deletable_posts( $is_duplicate_post, (int) $job->post_author );
+					// A copy the owner cannot delete stays, so importing the item again would duplicate it.
+					$is_duplicate = count( $deletable_posts ) < count( $is_duplicate_post );
+					foreach ( $deletable_posts as $p ) {
 						$found_duplicates[ $item_hash ]  = get_post_meta( $p, 'feedzy_' . $mark_duplicate_key, true );
 						$duplicates[ $item['item_url'] ] = $item['item_title'];
 						wp_delete_post( $p, true );
@@ -4246,13 +4250,25 @@ class Feedzy_Rss_Feeds_Import {
 					'meta_key'       => 'feedzy_job', // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_key
 					'meta_value'     => $id, // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_value
 					'meta_compare'   => '=',
-					'posts_per_page' => 999, // phpcs:ignore WordPress.WP.PostsPerPage.posts_per_page_posts_per_page
+					'posts_per_page' => -1,
 				)
 			);
-			if ( ! empty( $imported_post ) ) {
-				foreach ( $imported_post as $post_id ) {
-					wp_delete_post( $post_id, true );
-				}
+			// Keeping some posts while resetting the job's tracking would import them again, so purge all or nothing.
+			$kept_count = count( $imported_post ) - count( $this->get_deletable_posts( $imported_post, get_current_user_id() ) );
+			if ( $kept_count > 0 ) {
+				wp_send_json_error(
+					array(
+						'msg' => sprintf(
+							/* translators: %d: number of imported posts the current user cannot delete */
+							_n( '%d imported post cannot be deleted with your account, so nothing was purged.', '%d imported posts cannot be deleted with your account, so nothing was purged.', $kept_count, 'feedzy-rss-feeds' ),
+							$kept_count
+						),
+					),
+					403
+				);
+			}
+			foreach ( $imported_post as $post_id ) {
+				wp_delete_post( $post_id, true );
 			}
 			delete_post_meta( $id, 'import_errors' );
 			delete_post_meta( $id, 'import_info' );
@@ -4370,6 +4386,23 @@ class Feedzy_Rss_Feeds_Import {
 		} finally {
 			remove_filter( 'wp_kses_allowed_html', array( $this, 'allow_iframe_tag' ), 10 );
 		}
+	}
+
+	/**
+	 * Keep only the posts a user may delete.
+	 *
+	 * @param int[] $post_ids Post IDs.
+	 * @param int   $user_id  User ID.
+	 *
+	 * @return int[]
+	 */
+	private function get_deletable_posts( array $post_ids, int $user_id ): array {
+		return array_filter(
+			$post_ids,
+			function ( int $post_id ) use ( $user_id ): bool {
+				return user_can( $user_id, 'delete_post', $post_id );
+			}
+		);
 	}
 
 	/**
@@ -4704,6 +4737,8 @@ class Feedzy_Rss_Feeds_Import {
 
 		$post_title = __( 'Setup Wizard', 'feedzy-rss-feeds' );
 		$job_id     = post_exists( $post_title, '', '', 'feedzy_imports' );
+		// The lookup matches by title only, so the found import may belong to another user.
+		feedzy_require_edit_post( (int) $job_id );
 
 		$response = array(
 			'status' => 0,

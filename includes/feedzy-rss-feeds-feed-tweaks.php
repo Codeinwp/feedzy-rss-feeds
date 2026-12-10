@@ -668,6 +668,17 @@ function feedzy_current_user_can() {
 }
 
 /**
+ * End the AJAX request with a 403 unless the current user can edit the post.
+ *
+ * @param int $post_id Post ID, or 0 when there is no existing post to check.
+ */
+function feedzy_require_edit_post( int $post_id ): void {
+	if ( $post_id && ! current_user_can( 'edit_post', $post_id ) ) {
+		wp_send_json_error( array( 'msg' => __( 'You do not have permission to do this.', 'feedzy-rss-feeds' ) ), 403 );
+	}
+}
+
+/**
  * Show import tour.
  *
  * @return bool
