@@ -507,7 +507,7 @@ test.describe('Feed Import', () => {
 			.locator('a.row-title')
 			.click({ force: true });
 		await expect(
-			page.locator('.editor-post-featured-image img')
+			page.locator('.editor-post-featured-image__preview-image')
 		).toBeVisible(); // Featured image is added.
 	});
 
