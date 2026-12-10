@@ -42,29 +42,13 @@ class Test_Setup_Wizard_Permissions extends WP_UnitTestCase {
 	}
 
 	/**
-	 * An Author cannot overwrite an Administrator's Feedzy Demo Page.
-	 */
-	public function test_create_draft_page_denies_author_on_others_page() {
-		$admin_id = self::factory()->user->create( array( 'role' => 'administrator' ) );
-		$page_id  = $this->create_demo_page( $admin_id );
-
-		wp_set_current_user( self::factory()->user->create( array( 'role' => 'author' ) ) );
-		$response = $this->create_draft_page();
-
-		$this->assertSame( 0, $response['status'] );
-		$this->assertSame( 'Original content', get_post_field( 'post_content', $page_id ) );
-		$this->assertSame( 'publish', get_post_status( $page_id ) );
-		$this->assertSame( 'kept', get_post_meta( $page_id, '_feedzy_test_meta', true ) );
-	}
-
-	/**
 	 * An Author, who cannot create pages, cannot create the Feedzy Demo Page.
 	 */
 	public function test_create_draft_page_denies_author_without_page_creation() {
 		wp_set_current_user( self::factory()->user->create( array( 'role' => 'author' ) ) );
 		$response = $this->create_draft_page();
 
-		$this->assertSame( 0, $response['status'] );
+		$this->assertFalse( $response['success'] );
 		$this->assertSame( 0, (int) post_exists( 'Feedzy Demo Page', '', '', 'page' ) );
 	}
 
@@ -84,22 +68,6 @@ class Test_Setup_Wizard_Permissions extends WP_UnitTestCase {
 	}
 
 	/**
-	 * An Author cannot overwrite an Administrator's Setup Wizard import.
-	 */
-	public function test_wizard_import_feed_denies_author_on_others_import() {
-		$admin_id  = self::factory()->user->create( array( 'role' => 'administrator' ) );
-		$import_id = $this->create_wizard_import( $admin_id );
-
-		wp_set_current_user( self::factory()->user->create( array( 'role' => 'author' ) ) );
-		$response = $this->wizard_import_feed();
-
-		$this->assertSame( 0, $response['status'] );
-		$this->assertSame( 'https://admin.example.com/feed', get_post_meta( $import_id, 'source', true ) );
-		$this->assertSame( 'kept', get_post_meta( $import_id, '_feedzy_test_meta', true ) );
-		$this->assertSame( '', get_post_meta( $import_id, 'import_post_type', true ) );
-	}
-
-	/**
 	 * An Author can still run the wizard on their own Setup Wizard import.
 	 */
 	public function test_wizard_import_feed_allows_owner_author() {
@@ -115,7 +83,7 @@ class Test_Setup_Wizard_Permissions extends WP_UnitTestCase {
 	}
 
 	/**
-	 * Create a published Feedzy Demo Page with content and meta.
+	 * Create a published Feedzy Demo Page.
 	 *
 	 * @param int $owner_id Page author.
 	 * @return int Page ID.
@@ -130,13 +98,12 @@ class Test_Setup_Wizard_Permissions extends WP_UnitTestCase {
 				'post_author'  => $owner_id,
 			)
 		);
-		update_post_meta( $page_id, '_feedzy_test_meta', 'kept' );
 
 		return $page_id;
 	}
 
 	/**
-	 * Create a Setup Wizard import with a source and extra meta.
+	 * Create a Setup Wizard import with a source.
 	 *
 	 * @param int $owner_id Import author.
 	 * @return int Import ID.
@@ -151,7 +118,6 @@ class Test_Setup_Wizard_Permissions extends WP_UnitTestCase {
 			)
 		);
 		update_post_meta( $import_id, 'source', 'https://admin.example.com/feed' );
-		update_post_meta( $import_id, '_feedzy_test_meta', 'kept' );
 
 		return $import_id;
 	}
@@ -159,7 +125,7 @@ class Test_Setup_Wizard_Permissions extends WP_UnitTestCase {
 	/**
 	 * Run the create_draft_page wizard step with a basic shortcode.
 	 *
-	 * @return array{status: int, message?: string}
+	 * @return array<string, mixed>
 	 */
 	private function create_draft_page(): array {
 		$_POST = array(
@@ -177,7 +143,7 @@ class Test_Setup_Wizard_Permissions extends WP_UnitTestCase {
 	/**
 	 * Run the wizard_import_feed action.
 	 *
-	 * @return array{status: int|bool, message?: string}
+	 * @return array<string, mixed>
 	 */
 	private function wizard_import_feed(): array {
 		$_POST = array(

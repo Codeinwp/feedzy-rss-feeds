@@ -131,4 +131,60 @@ class Test_Feed_List_Admin extends WP_UnitTestCase {
 		$blocks = parse_blocks( get_post_field( 'post_content', $page->ID ) );
 		$this->assertSame( $feeds, $blocks[0]['attrs']['feed']['source'] );
 	}
+
+	public function test_validate_clean_leaves_another_users_feed_group_unchanged(): void {
+		global $wpdb;
+		$group_id = self::factory()->post->create( array( 'post_type' => 'feedzy_categories', 'post_status' => 'publish' ) );
+		$stored   = $this->feeds[0] . ', https://93.184.215.14/feedzy-fixture/invalid';
+		// Seed directly: the feed validation hooks would already strip the invalid URL.
+		$wpdb->insert( $wpdb->postmeta, array( 'post_id' => $group_id, 'meta_key' => 'feedzy_category_feed', 'meta_value' => $stored ) );
+		$user = new WP_User( self::factory()->user->create( array( 'role' => 'author' ) ) );
+		$user->add_cap( 'edit_feedzy_categories' );
+		wp_set_current_user( $user->ID );
+
+		$response = $this->ajax_request( 'feedzy_categories', FEEDZY_NAME, array( '_action' => 'validate_clean', 'id' => $group_id ) );
+
+		$this->assertSame( $stored, get_post_meta( $group_id, 'feedzy_category_feed', true ) );
+		$this->assertFalse( $response['success'] );
+	}
+
+	public function test_validate_feeds_group_leaves_another_users_import_unchanged(): void {
+		$import_id = self::factory()->post->create( array( 'post_type' => 'feedzy_imports', 'post_status' => 'publish' ) );
+		$user      = new WP_User( self::factory()->user->create( array( 'role' => 'author' ) ) );
+		$user->add_cap( 'edit_feedzy_categories' );
+		wp_set_current_user( $user->ID );
+
+		$response = $this->ajax_request(
+			'feedzy_categories',
+			FEEDZY_NAME,
+			array( '_action' => 'validate_feeds_group', 'feeds' => $this->feeds[0], 'id' => $import_id )
+		);
+
+		$this->assertTrue( $response['success'] );
+		$this->assertSame( '', get_post_meta( $import_id, '__feedzy_source_type', true ) );
+	}
+
+	public function test_wizard_draft_page_leaves_another_users_demo_page_unchanged(): void {
+		$page_id = self::factory()->post->create(
+			array(
+				'post_type'    => 'page',
+				'post_title'   => 'Feedzy Demo Page',
+				'post_status'  => 'publish',
+				'post_content' => 'Administrator content',
+			)
+		);
+		update_post_meta( $page_id, 'feedzy_demo_meta', 'kept' );
+		wp_set_current_user( self::factory()->user->create( array( 'role' => 'author' ) ) );
+
+		$response = $this->ajax_request(
+			'feedzy_wizard_step_process',
+			FEEDZY_BASEFILE,
+			array( 'step' => 'create_draft_page', 'add_basic_shortcode' => 'true', 'basic_shortcode' => '[feedzy-rss]' )
+		);
+
+		$this->assertSame( 'publish', get_post_status( $page_id ) );
+		$this->assertSame( 'Administrator content', get_post_field( 'post_content', $page_id ) );
+		$this->assertSame( 'kept', get_post_meta( $page_id, 'feedzy_demo_meta', true ) );
+		$this->assertFalse( $response['success'] );
+	}
 }

@@ -643,6 +643,83 @@ class Test_Feedzy_Import extends WP_UnitTestCase {
 		$this->assertInstanceOf( 'WP_Post', get_post( $imported_post_id ) );
 	}
 
+	public function test_duplicate_removal_keeps_posts_the_job_owner_cannot_delete(): void {
+		$admin_id  = $this->factory->user->create( array( 'role' => 'administrator' ) );
+		$author_id = $this->factory->user->create( array( 'role' => 'author' ) );
+		$import_id = $this->create_import( $author_id );
+		$feed_url  = 'https://93.184.215.14/feedzy-fixture/duplicate-removal?test=' . wp_generate_uuid4();
+		update_post_meta( $import_id, 'source', $feed_url );
+		update_post_meta( $import_id, 'import_post_type', 'post' );
+		update_post_meta( $import_id, 'import_post_title', '[#item_title]' );
+		update_post_meta( $import_id, 'import_post_content', '[#item_content]' );
+		update_post_meta( $import_id, 'import_remove_duplicates', 'yes' );
+
+		$admin_post_id = $this->factory->post->create( array( 'post_author' => $admin_id ) );
+		update_post_meta( $admin_post_id, 'feedzy_item_url', 'https://tests.example.com/alpha' );
+		$author_post_id = $this->factory->post->create( array( 'post_author' => $author_id ) );
+		update_post_meta( $author_post_id, 'feedzy_item_url', 'https://tests.example.com/beta' );
+
+		$mock_feed = function ( $preempt, $args, $url ) use ( $feed_url ) {
+			if ( $url !== $feed_url ) {
+				return $preempt;
+			}
+			return array(
+				'headers'  => array( 'content-type' => 'application/rss+xml; charset=UTF-8' ),
+				'body'     => file_get_contents( __DIR__ . '/fixtures/sample-feed.xml' ),
+				'response' => array( 'code' => 200, 'message' => 'OK' ),
+				'cookies'  => array(),
+				'filename' => '',
+			);
+		};
+		add_filter( 'pre_http_request', $mock_feed, 10, 3 );
+
+		$import = new Feedzy_Rss_Feeds_Import( 'feedzy-rss-feeds', '1.2.0' );
+		$method = new ReflectionMethod( $import, 'run_job_logic' );
+		$method->setAccessible( true );
+		$method->invoke( $import, get_post( $import_id ), 10 );
+
+		remove_filter( 'pre_http_request', $mock_feed, 10 );
+
+		$this->assertInstanceOf( WP_Post::class, get_post( $admin_post_id ) );
+		$this->assertNull( get_post( $author_post_id ) );
+		$alpha_copies = get_posts(
+			array(
+				'post_type'  => 'post',
+				'fields'     => 'ids',
+				'meta_key'   => 'feedzy_item_url',
+				'meta_value' => 'https://tests.example.com/alpha',
+			)
+		);
+		$this->assertSame( array( $admin_post_id ), $alpha_copies );
+	}
+
+	public function test_wizard_import_leaves_another_users_wizard_import_unchanged(): void {
+		$admin_id  = $this->factory->user->create( array( 'role' => 'administrator' ) );
+		$author_id = $this->factory->user->create( array( 'role' => 'author' ) );
+		$import_id = $this->factory->post->create(
+			array(
+				'post_type'   => 'feedzy_imports',
+				'post_title'  => 'Setup Wizard',
+				'post_status' => 'publish',
+				'post_author' => $admin_id,
+			)
+		);
+		update_post_meta( $import_id, 'source', 'https://example.com/admin-feed' );
+		update_option( 'feedzy_wizard_data', array( 'feed' => 'https://example.com/author-feed' ) );
+
+		wp_set_current_user( $author_id );
+		$response = $this->do_feedzy_ajax(
+			array(
+				'_action'     => 'wizard_import_feed',
+				'post_type'   => 'post',
+				'post_status' => 'publish',
+			)
+		);
+
+		$this->assertSame( 'https://example.com/admin-feed', get_post_meta( $import_id, 'source', true ) );
+		$this->assertFalse( $response['success'] );
+	}
+
 	/**
 	 * Rejects a non-owner Author from clearing another user's import error logs.
 	 */

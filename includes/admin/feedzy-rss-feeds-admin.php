@@ -922,6 +922,31 @@ class Feedzy_Rss_Feeds_Admin extends Feedzy_Rss_Feeds_Admin_Abstract {
 	}
 
 	/**
+	 * Require the edit capability on a feed group or import before it can be deleted.
+	 *
+	 * Deletion maps to core post caps, while editing feed groups needs admin-only caps.
+	 *
+	 * @param string[] $caps    Primitive capabilities required for the checked capability.
+	 * @param string   $cap     Capability being checked.
+	 * @param int      $user_id User ID.
+	 * @param mixed[]  $args    Extra arguments; the first is the post ID for post capabilities.
+	 *
+	 * @return string[]
+	 */
+	public function require_edit_to_delete( array $caps, string $cap, $user_id, array $args ): array {
+		if ( 'delete_post' !== $cap || empty( $args[0] ) ) {
+			return $caps;
+		}
+
+		$post = get_post( $args[0] );
+		if ( ! $post || ! in_array( $post->post_type, array( 'feedzy_categories', 'feedzy_imports' ), true ) ) {
+			return $caps;
+		}
+
+		return array_merge( $caps, map_meta_cap( 'edit_post', $user_id, $post->ID ) );
+	}
+
+	/**
 	 * Method to add a meta box to `feedzy_categories`
 	 * custom post type.
 	 *
@@ -2466,16 +2491,7 @@ class Feedzy_Rss_Feeds_Admin extends Feedzy_Rss_Feeds_Admin_Abstract {
 
 		switch ( $post_action ) {
 			case 'validate_clean':
-				// remove invalid URLs from this category.
-				$urls    = get_post_meta( $post_id, 'feedzy_category_feed', true );
-				$return  = $this->check_source_validity( $urls, $post_id, false, null );
-				$valid   = $return['valid'];
-				$invalid = $return['invalid'];
-				if ( ! empty( $valid ) ) {
-					remove_filter( 'update_post_metadata', array( $this, 'validate_category_feeds' ) );
-					update_post_meta( $post_id, 'feedzy_category_feed', implode( ', ', $valid ) );
-				}
-				wp_send_json_success( array( 'invalid' => count( $invalid ) ) );
+				$this->validate_clean_category( (int) $post_id );
 				break;
 			case 'validate_feeds_group':
 				$feeds = isset( $_POST['feeds'] ) ? sanitize_textarea_field( wp_unslash( $_POST['feeds'] ) ) : '';
@@ -2496,6 +2512,29 @@ class Feedzy_Rss_Feeds_Admin extends Feedzy_Rss_Feeds_Admin_Abstract {
 					)
 				);
 		}
+	}
+
+	/**
+	 * Remove invalid feed URLs from a feed group and report how many were removed.
+	 *
+	 * @param int $post_id Feed group post ID.
+	 *
+	 * @return void
+	 */
+	private function validate_clean_category( int $post_id ): void {
+		if ( 'feedzy_categories' !== get_post_type( $post_id ) || ! current_user_can( 'edit_post', $post_id ) ) {
+			wp_send_json_error( array( 'msg' => __( 'You do not have permission to do this.', 'feedzy-rss-feeds' ) ), 403 );
+		}
+
+		$urls    = get_post_meta( $post_id, 'feedzy_category_feed', true );
+		$return  = $this->check_source_validity( $urls, $post_id, false, null );
+		$valid   = $return['valid'];
+		$invalid = $return['invalid'];
+		if ( ! empty( $valid ) ) {
+			remove_filter( 'update_post_metadata', array( $this, 'validate_category_feeds' ) );
+			update_post_meta( $post_id, 'feedzy_category_feed', implode( ', ', $valid ) );
+		}
+		wp_send_json_success( array( 'invalid' => count( $invalid ) ) );
 	}
 
 	/**
@@ -3101,15 +3140,8 @@ class Feedzy_Rss_Feeds_Admin extends Feedzy_Rss_Feeds_Admin_Abstract {
 		}
 		$post_title = __( 'Feedzy Demo Page', 'feedzy-rss-feeds' );
 		$page_id    = post_exists( $post_title, '', '', 'page' );
-		if ( ! feedzy_current_user_can_write_post( $page_id, 'page' ) ) {
-			wp_send_json(
-				array(
-					'status'  => 0,
-					'message' => esc_html__( 'You do not have permission to do this.', 'feedzy-rss-feeds' ),
-				),
-				403
-			);
-		}
+		// The lookup matches by title only, so the found page may belong to another user.
+		feedzy_require_edit_post( (int) $page_id, 'page' );
 		$args = array(
 			'post_type'    => 'page',
 			'post_title'   => $post_title,

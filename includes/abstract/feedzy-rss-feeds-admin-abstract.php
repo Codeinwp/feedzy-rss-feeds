@@ -1559,17 +1559,7 @@ abstract class Feedzy_Rss_Feeds_Admin_Abstract {
 	 * @return bool
 	 */
 	protected function check_valid_source( $url, $cache, $source_type = 'xml' ) {
-		global $post;
-
-		$post_id = 0;
-
-		// phpcs:disable WordPress.Security.NonceVerification
-		if ( ! empty( $_POST['id'] ) ) {
-			$post_id = (int) $_POST['id'];
-		} elseif ( null !== $post ) {
-			$post_id = $post->ID;
-		}
-
+		$post_id  = $this->get_source_validation_post_id();
 		$is_valid = true;
 		if ( 'amazon' === $source_type ) {
 			$amazon_api_errors = array();
@@ -1612,6 +1602,24 @@ abstract class Feedzy_Rss_Feeds_Admin_Abstract {
 		}
 
 		return $is_valid;
+	}
+
+	/**
+	 * Post that source validation results are stored on: the posted ID when the
+	 * current user can edit it, otherwise the global post.
+	 *
+	 * @return int Post ID, or 0 when there is none.
+	 */
+	private function get_source_validation_post_id(): int {
+		global $post;
+
+		// phpcs:disable WordPress.Security.NonceVerification
+		$posted_id = ! empty( $_POST['id'] ) ? (int) $_POST['id'] : 0;
+		if ( $posted_id && current_user_can( 'edit_post', $posted_id ) ) {
+			return $posted_id;
+		}
+
+		return null !== $post ? $post->ID : 0;
 	}
 
 	/**

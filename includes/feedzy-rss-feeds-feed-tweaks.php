@@ -668,18 +668,23 @@ function feedzy_current_user_can() {
 }
 
 /**
- * Check whether the current user may edit an existing post, or create one when there is none.
+ * End the AJAX request with a 403 unless the current user can edit the post,
+ * or create one of the given type when there is no existing post.
  *
- * @param int    $post_id   Existing post ID, or 0 when a new post would be inserted.
+ * @param int    $post_id   Post ID, or 0 when a new post would be inserted.
  * @param string $post_type Post type of the post to insert.
- * @return bool
  */
-function feedzy_current_user_can_write_post( int $post_id, string $post_type ): bool {
+function feedzy_require_edit_post( int $post_id, string $post_type ): void {
 	if ( $post_id ) {
-		return current_user_can( 'edit_post', $post_id );
+		$allowed = current_user_can( 'edit_post', $post_id );
+	} else {
+		$post_type_object = get_post_type_object( $post_type );
+		$allowed          = null !== $post_type_object && current_user_can( $post_type_object->cap->create_posts );
 	}
-	$post_type_object = get_post_type_object( $post_type );
-	return null !== $post_type_object && current_user_can( $post_type_object->cap->create_posts );
+
+	if ( ! $allowed ) {
+		wp_send_json_error( array( 'msg' => __( 'You do not have permission to do this.', 'feedzy-rss-feeds' ) ), 403 );
+	}
 }
 
 /**
