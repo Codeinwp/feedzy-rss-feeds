@@ -43,7 +43,6 @@ class Test_Request_Url_Guards extends WP_UnitTestCase {
 		remove_filter( 'pre_http_request', array( $this, 'capture_request' ), 11 );
 		remove_action( 'requests-requests.before_request', array( $this, 'force_fsockopen' ), 1 );
 		remove_action( 'requests-fsockopen.remote_socket', array( $this, 'capture_socket' ), 11 );
-		remove_filter( 'https_ssl_verify', '__return_false' );
 		Feedzy_Rss_Feeds::instance()->get_admin()->remove_url_guards();
 
 		parent::tear_down();
@@ -158,19 +157,27 @@ class Test_Request_Url_Guards extends WP_UnitTestCase {
 	}
 
 	/**
-	 * Test an image download that would go over Fsockopen without a pinned or verified connection is refused before a socket opens.
+	 * Test an HTTPS feed, fetched without certificate verification, still opens its socket over Fsockopen.
 	 */
-	public function test_1059_fsockopen_image_download_without_pinned_connection_is_refused(): void {
+	public function test_1059_fsockopen_https_feed_fetch_opens_socket(): void {
 		remove_filter( 'pre_http_request', array( $this, 'capture_request' ), 11 );
 		add_action( 'requests-requests.before_request', array( $this, 'force_fsockopen' ), 1, 5 );
 		add_action( 'requests-fsockopen.remote_socket', array( $this, 'capture_socket' ), 11 );
-		add_filter( 'https_ssl_verify', '__return_false' );
 
-		$import_info = array();
-		$saved       = $this->invoke_import( 'try_save_featured_image', array( 'https://93.184.216.34/feedzy-1059/image.jpg', 0, 'Post Title', &$import_info, array() ) );
+		Feedzy_Rss_Feeds::instance()->get_admin()->fetch_feed( 'https://93.184.216.34/feedzy-1059/feed?test=' . wp_generate_uuid4(), '1_hours', array() );
 
-		$this->assertFalse( $saved );
-		$this->assertSame( array(), $this->sockets );
+		$this->assertContains( 'ssl://93.184.216.34:443', $this->sockets );
+	}
+
+	/**
+	 * Test a guarded Fsockopen request sent through a proxy keeps the proxy socket.
+	 */
+	public function test_1059_fsockopen_proxied_request_keeps_proxy_socket(): void {
+		Feedzy_Rss_Feeds::instance()->get_admin()->add_url_guards();
+
+		$this->send_fsockopen_hooks( 'http://images.feedzy.test/image.jpg', 'tcp://proxy.feedzy.test:3128', array( 'proxy' => new \WpOrg\Requests\Proxy\Http( 'proxy.feedzy.test:3128' ) ) );
+
+		$this->assertSame( array( 'tcp://proxy.feedzy.test:3128' ), $this->sockets );
 	}
 
 	/**
@@ -202,17 +209,14 @@ class Test_Request_Url_Guards extends WP_UnitTestCase {
 	/**
 	 * Fire the hooks Requests runs before a Fsockopen request opens its socket.
 	 *
-	 * @param string $url    Request URL.
-	 * @param string $socket Socket Fsockopen builds from the URL.
+	 * @param string               $url     Request URL.
+	 * @param string               $socket  Socket Fsockopen built for the request.
+	 * @param array<string, mixed> $options Requests options.
 	 */
-	private function send_fsockopen_hooks( string $url, string $socket ): void {
+	private function send_fsockopen_hooks( string $url, string $socket, array $options = array() ): void {
 		$headers = array();
 		$data    = array();
 		$type    = 'GET';
-		$options = array(
-			'verify'     => true,
-			'verifyname' => true,
-		);
 		do_action_ref_array( 'requests-requests.before_request', array( &$url, &$headers, &$data, &$type, &$options ) );
 		do_action_ref_array( 'requests-fsockopen.before_request', array() );
 

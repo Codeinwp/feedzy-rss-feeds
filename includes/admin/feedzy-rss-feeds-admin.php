@@ -58,7 +58,7 @@ class Feedzy_Rss_Feeds_Admin extends Feedzy_Rss_Feeds_Admin_Abstract {
 
 	/**
 	 * Socket the request being sent may use if Requests picks the Fsockopen transport:
-	 * "tcp://ip:port" for a pinned HTTP request, '' for an HTTPS request that verifies its certificate, null to refuse it.
+	 * "tcp://ip:port" for a pinned HTTP request, '' to keep the socket Requests built, null to refuse it.
 	 *
 	 * @access   private
 	 * @var      string|null $fsockopen_socket
@@ -2076,8 +2076,8 @@ class Feedzy_Rss_Feeds_Admin extends Feedzy_Rss_Feeds_Admin_Abstract {
 	 * Decides which socket a request, or redirect hop, may use if it is sent over Fsockopen,
 	 * which resolves the host again and fires no http_api_curl.
 	 *
-	 * An HTTPS socket cannot be pointed at an IP without losing SNI and the peer name check,
-	 * so it may connect to its host only when the certificate is verified, which a rebound address cannot pass.
+	 * Only direct HTTP is pinned: a proxied request connects to the proxy, which resolves the host,
+	 * and an HTTPS socket pointed at an IP loses SNI, which CDN-hosted feeds need.
 	 *
 	 * @param string                      $url     Request URL.
 	 * @param array<string, string>       $headers Request headers.
@@ -2088,12 +2088,12 @@ class Feedzy_Rss_Feeds_Admin extends Feedzy_Rss_Feeds_Admin_Abstract {
 	 * @return void
 	 */
 	public function plan_fsockopen_socket( $url, $headers, $data, $type, $options ) {
+		$this->fsockopen_socket = '';
+
 		$parts  = wp_parse_url( (string) $url );
 		$scheme = strtolower( isset( $parts['scheme'] ) ? $parts['scheme'] : '' );
 
-		if ( 'https' === $scheme ) {
-			$verifies               = isset( $options['verify'] ) && false !== $options['verify'] && ( ! isset( $options['verifyname'] ) || false !== $options['verifyname'] );
-			$this->fsockopen_socket = $verifies ? '' : null;
+		if ( ! empty( $options['proxy'] ) || 'http' !== $scheme ) {
 			return;
 		}
 
@@ -2107,7 +2107,7 @@ class Feedzy_Rss_Feeds_Admin extends Feedzy_Rss_Feeds_Admin_Abstract {
 	}
 
 	/**
-	 * Refuses a Fsockopen request that cannot be tied to its validated address, before Requests opens the socket.
+	 * Refuses a Fsockopen HTTP request that cannot be tied to its validated address, before Requests opens the socket.
 	 *
 	 * @return void
 	 *
