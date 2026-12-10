@@ -405,7 +405,7 @@ class Test_Loop_Block_Render extends WP_UnitTestCase {
 			'title with unclosed comment'    => array( '<title>a <!-- b</title><p>{{feedzy_title}}</p>', '</title><p>Headline</p>' ),
 			'xmp with unclosed comment'      => array( '<xmp>a <!-- b</xmp><p>{{feedzy_title}}</p>', '</xmp><p>Headline</p>' ),
 			'iframe body with comment'       => array( '<iframe src="https://example.org/"><!-- </iframe><p>{{feedzy_title}}</p>', '</iframe><p>Headline</p>' ),
-			'noscript body with comment'     => array( '<noscript><!-- </noscript><p>{{feedzy_title}}</p>', '</noscript><p>Headline</p>' ),
+			'noscript body with comment'     => array( '<noscript><!-- </noscript><p>{{feedzy_title}}</p>', '<p>Headline</p>' ),
 			'unclosed textarea'              => array( '<p>{{feedzy_title}}</p><textarea>a <!-- b', '<p>Headline</p><textarea>a &lt;!-- b</textarea>' ),
 			'comment closed by --!>'         => array( '<!-- a --!><p>{{feedzy_title}}</p>', '<!-- a --><p>Headline</p>' ),
 			'empty comment <!-->'            => array( '<!--><p>{{feedzy_title}}</p>', '<p>Headline</p>' ),
@@ -414,8 +414,8 @@ class Test_Loop_Block_Render extends WP_UnitTestCase {
 			'CDATA bogus comment'            => array( '<![CDATA[<!--]]><p>{{feedzy_title}}</p>', '<p>Headline</p>' ),
 			'processing instruction'         => array( '<?x <!--?><p>{{feedzy_title}}</p>', '<p>Headline</p>' ),
 			'end tag attribute value'        => array( '<span>x</span title="<!--"><p>{{feedzy_title}}</p>', '</span><p>Headline</p>' ),
-			'plaintext to end of template'   => array( '<p>{{feedzy_title}}</p><plaintext>a <!-- b', '<p>Headline</p><plaintext>a &lt;!-- b' ),
-			'plaintext body is text'         => array( '<p>{{feedzy_title}}</p><plaintext>a <b>c</b> <!-- d -->', '<p>Headline</p><plaintext>a &lt;b&gt;c&lt;/b&gt; &lt;!-- d --&gt;' ),
+			'plaintext to end of template'   => array( '<p>{{feedzy_title}}</p><plaintext>a <!-- b', '<p>Headline</p>a &lt;!-- b' ),
+			'plaintext body is text'         => array( '<p>{{feedzy_title}}</p><plaintext>a <b>c</b> <!-- d -->', '<p>Headline</p>a &lt;b&gt;c&lt;/b&gt; &lt;!-- d --&gt;' ),
 			'end tag bogus comment'          => array( '</3 <textarea><p>{{feedzy_title}}</p>', '<p>Headline</p>' ),
 		);
 	}
@@ -439,17 +439,19 @@ class Test_Loop_Block_Render extends WP_UnitTestCase {
 	}
 
 	/**
-	 * A rich feed value inside a noscript body is inserted as plain text.
+	 * A noscript element is removed with its body, and the markup after it renders.
 	 *
 	 * @return void
 	 */
-	public function test_noscript_value_is_plain_text(): void {
+	public function test_noscript_is_removed(): void {
 		$output = $this->render(
 			$this->feed_with_content( 'Hi &lt;b&gt;x&lt;/b&gt;' ),
-			'<noscript><p>{{feedzy_content}}</p></noscript>'
+			'<noscript><p>{{feedzy_content}}</p></noscript><p>{{feedzy_title}}</p>'
 		);
 
-		$this->assertStringContainsString( '<noscript><p>Hi x</p></noscript>', $output );
+		$this->assertStringContainsString( '<p>T</p>', $output );
+		$this->assertStringNotContainsString( 'noscript', $output );
+		$this->assertStringNotContainsString( 'Hi', $output );
 	}
 
 	/**
