@@ -506,9 +506,13 @@ test.describe('Feed Import', () => {
 			.first()
 			.locator('a.row-title')
 			.click({ force: true });
+		// The editor shows "Remove" only when a featured image is set.
 		await expect(
-			page.locator('.editor-post-featured-image img')
-		).toBeVisible(); // Featured image is added.
+			page
+				.getByRole('group')
+				.filter({ hasText: 'Featured Image' })
+				.getByRole('button', { name: 'Remove', exact: true })
+		).toBeVisible();
 	});
 
 	test('importing feed with chained actions', async ({

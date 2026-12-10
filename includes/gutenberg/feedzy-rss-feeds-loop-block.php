@@ -247,17 +247,20 @@ class Feedzy_Rss_Feeds_Loop_Block {
 	 * way the HTML tokenizer does, so nothing below can run past its real end:
 	 * - script and style elements are removed with their body, since KSES would
 	 *   drop the tags but print the body as text; their code no longer runs;
+	 * - noscript elements are removed with their body, since KSES in WP 7.2+
+	 *   drops everything from a noscript start tag to the end of the markup;
 	 * - textarea, title, xmp and plaintext bodies are text: < and > in them are
-	 *   encoded, which textarea and title display unchanged;
-	 * - iframe, noembed, noframes and noscript bodies are fallback markup that
-	 *   browsers read as raw text: each is prepared on its own up to its end tag;
+	 *   encoded, which textarea and title display unchanged; the plaintext start
+	 *   tag is dropped, as KSES in WP 7.2+ does, so its body is ordinary text;
+	 * - iframe, noembed and noframes bodies are fallback markup that browsers
+	 *   read as raw text: each is prepared on its own up to its end tag;
 	 * - comments, including those closed by --!> or left open, and bogus
 	 *   comments (<!x>, <?x>, </3>) keep their place with < and > encoded and are
 	 *   always closed; empty <!--> and <!---> are dropped;
 	 * - < and > in quoted attribute values of start and end tags are encoded.
-	 * Unclosed textarea, title, xmp, iframe, noembed, noframes and noscript
-	 * elements are closed at the end of the template. Plaintext has no end tag,
-	 * so it still runs to the end of the template and beyond, as in browsers.
+	 * Unclosed textarea, title, xmp, iframe, noembed and noframes elements are
+	 * closed at the end of the template. Plaintext has no end tag, so its body
+	 * runs to the end of the template.
 	 * Magic tags inside text and fallback bodies are marked to insert plain text.
 	 *
 	 * @param string $template The inner blocks template.
@@ -267,8 +270,8 @@ class Feedzy_Rss_Feeds_Loop_Block {
 	private function prepare_template( string $template ): string {
 		// Rest of a start tag: quotes open a value only after "=".
 		$open    = '(?:(?>\s*=\s*(?:"[^"]*"|\'[^\']*\'))|[^>])*+>';
-		$pattern = '#(?<removed><(?<rname>script|style)(?=[\s/>])' . $open . '.*?(?:</\k<rname>(?=[\s/>])[^>]*>|$))'
-			. '|(?<sopen><(?<sname>textarea|title|xmp|iframe|noembed|noframes|noscript)(?=[\s/>])' . $open . ')(?<sbody>.*?)(?<sclose></\k<sname>(?=[\s/>])[^>]*>|$)'
+		$pattern = '#(?<removed><(?<rname>script|style|noscript)(?=[\s/>])' . $open . '.*?(?:</\k<rname>(?=[\s/>])[^>]*>|$))'
+			. '|(?<sopen><(?<sname>textarea|title|xmp|iframe|noembed|noframes)(?=[\s/>])' . $open . ')(?<sbody>.*?)(?<sclose></\k<sname>(?=[\s/>])[^>]*>|$)'
 			. '|(?<popen><plaintext(?=[\s/>])' . $open . ')(?<pbody>.*)'
 			. '|(?<empty><!---?>)'
 			. '|<!--(?<cbody>.*?)(?:--!?>|$)'
@@ -312,7 +315,7 @@ class Feedzy_Rss_Feeds_Loop_Block {
 		}
 
 		if ( '' !== $matches['popen'] ) {
-			return $this->encode_attribute_values( $matches['popen'] ) . $this->encode_delimiters( $this->mark_plain_tags( $matches['pbody'] ) );
+			return $this->encode_delimiters( $this->mark_plain_tags( $matches['pbody'] ) );
 		}
 
 		if ( 0 === strpos( $matches[0], '<!--' ) ) {
@@ -338,7 +341,7 @@ class Feedzy_Rss_Feeds_Loop_Block {
 	 */
 	private function prepare_special_element( string $name, string $open, string $body, string $close ): string {
 		$body = $this->mark_plain_tags( $body );
-		$body = in_array( $name, array( 'iframe', 'noembed', 'noframes', 'noscript' ), true ) ? $this->prepare_template( $body ) : $this->encode_delimiters( $body );
+		$body = in_array( $name, array( 'iframe', 'noembed', 'noframes' ), true ) ? $this->prepare_template( $body ) : $this->encode_delimiters( $body );
 
 		return $this->encode_attribute_values( $open ) . $body . ( '' === $close ? '</' . $name . '>' : $close );
 	}

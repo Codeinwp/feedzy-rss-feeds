@@ -18,15 +18,12 @@ const UPGRADED_THUMBNAIL =
  */
 
 /**
- * Insert a classic block whose mocked feed has one http thumbnail.
+ * Make the block's feed URL validation succeed without a network request.
  *
- * @param {ThumbnailFixtures} fixtures  Test fixtures.
- * @param {boolean}           httpLoads Whether the http image request succeeds; https requests always fail.
- * @return {Promise<{image: import('@playwright/test').Locator, requested: string[]}>} The editor thumbnail and the image URLs requested so far.
+ * @param {import('@playwright/test').Page} page The editor page.
+ * @return {Promise<void>}
  */
-async function loadThumbnailFeed({ editor, page, admin }, httpLoads) {
-	const requested = [];
-
+async function mockFeedValidation(page) {
 	await page.route(/admin-ajax\.php/, (route) => {
 		if (!route.request().postData()?.includes('feedzy_validate_feed')) {
 			return route.fallback();
@@ -40,6 +37,19 @@ async function loadThumbnailFeed({ editor, page, admin }, httpLoads) {
 			}),
 		});
 	});
+}
+
+/**
+ * Insert a classic block whose mocked feed has one http thumbnail.
+ *
+ * @param {ThumbnailFixtures} fixtures  Test fixtures.
+ * @param {boolean}           httpLoads Whether the http image request succeeds; https requests always fail.
+ * @return {Promise<{image: import('@playwright/test').Locator, requested: string[]}>} The editor thumbnail and the image URLs requested so far.
+ */
+async function loadThumbnailFeed({ editor, page, admin }, httpLoads) {
+	const requested = [];
+
+	await mockFeedValidation(page);
 	await page.route(/feedzy(\/|%2F)v1(\/|%2F)feed/, (route) =>
 		route.fulfill({
 			status: 200,
@@ -349,6 +359,71 @@ test.describe('Feedzy Classic Block', () => {
 		await expect.poll(() => requested.length).toBe(2);
 		await page.waitForTimeout(1000);
 		expect(requested).toEqual([UPGRADED_THUMBNAIL, THUMBNAIL]);
+	});
+
+	test('feed markup is shown as text without loading or running it (pro#1061)', async ({
+		editor,
+		page,
+		admin,
+	}) => {
+		const injected =
+			'<img src="https://xss.feedzy.test/x.png" onerror="window.feedzyXss = true">';
+		const requested = [];
+
+		await mockFeedValidation(page);
+		await page.route(/xss\.feedzy\.test/, (route) => {
+			requested.push(route.request().url());
+			return route.abort('failed');
+		});
+		await page.route(/feedzy(\/|%2F)v1(\/|%2F)feed/, (route) =>
+			route.fulfill({
+				status: 200,
+				contentType: 'application/json',
+				body: JSON.stringify({
+					channel: {
+						title: `${injected}Channel &amp; title`,
+						description: injected,
+						permalink: null,
+					},
+					items: [
+						{
+							title: `${injected}Item &amp; title`,
+							link: 'https://example.com/item',
+							creator: null,
+							source: '',
+							pubDate: 1700000000,
+							date: `${injected}November 14, 2023`,
+							time: '10:13 pm',
+							description: `${injected}Safe &amp; sound`,
+							thumbnail: '',
+							default_img: '',
+							price: null,
+							media: null,
+							categories: injected,
+						},
+					],
+				}),
+			})
+		);
+
+		await admin.createNewPost();
+		await editor.insertBlock({
+			name: 'feedzy-rss-feeds/feedzy-block',
+			attributes: {
+				feeds: 'https://example.com/feed/',
+				max: 1,
+				thumb: 'no',
+			},
+		});
+
+		const feed = editor.canvas.locator('.feedzy-rss');
+		await expect(feed.locator('.rss_title')).toHaveText('Channel & title');
+		await expect(feed.locator('.title')).toHaveText('Item & title');
+		await expect(feed.locator('.description')).toHaveText('Safe & sound');
+
+		await page.waitForTimeout(1000);
+		expect(requested).toEqual([]);
+		expect(await page.evaluate(() => window.feedzyXss)).toBeUndefined();
 	});
 
 	test('placeholder shows its icons and aligns the feed input with Load Feed', async ({
