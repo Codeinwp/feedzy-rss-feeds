@@ -4537,6 +4537,16 @@ class Feedzy_Rss_Feeds_Import {
 		$feedzy_job = get_post( $feedzy_job_id );
 
 		if ( $feedzy_job ) {
+			$post_type_object = get_post_type_object( $feedzy_job->post_type );
+			if (
+				'feedzy_imports' !== $feedzy_job->post_type ||
+				null === $post_type_object ||
+				! current_user_can( 'edit_post', $feedzy_job_id ) ||
+				! current_user_can( $post_type_object->cap->create_posts )
+			) {
+				wp_die( esc_html__( 'You do not have permission to do this.', 'feedzy-rss-feeds' ), '', array( 'response' => 403 ) );
+			}
+
 			$current_user    = wp_get_current_user();
 			$new_post_author = $current_user->ID;
 

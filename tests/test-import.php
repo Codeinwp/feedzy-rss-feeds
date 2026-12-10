@@ -685,6 +685,85 @@ class Test_Feedzy_Import extends WP_UnitTestCase {
 	}
 
 	/**
+	 * An Author cannot clone another user's import.
+	 */
+	public function test_clone_import_denies_non_owner_author() {
+		$owner_id  = $this->factory->user->create( array( 'role' => 'editor' ) );
+		$author_id = $this->factory->user->create( array( 'role' => 'author' ) );
+		$import_id = $this->create_import( $owner_id );
+
+		wp_set_current_user( $author_id );
+
+		$this->assertSame( 'You do not have permission to do this.', $this->clone_import( $import_id ) );
+		$this->assertSame( 0, $this->count_posts_by( $author_id ) );
+	}
+
+	/**
+	 * Only feedzy_imports posts can be cloned, even by a user who can edit the source.
+	 */
+	public function test_clone_import_denies_private_post_of_other_type() {
+		$owner_id = $this->factory->user->create( array( 'role' => 'editor' ) );
+		$admin_id = $this->factory->user->create( array( 'role' => 'administrator' ) );
+		$page_id  = $this->factory->post->create(
+			array(
+				'post_type'   => 'page',
+				'post_status' => 'private',
+				'post_author' => $owner_id,
+			)
+		);
+
+		wp_set_current_user( $admin_id );
+
+		$this->assertSame( 'You do not have permission to do this.', $this->clone_import( $page_id ) );
+		$this->assertSame( 0, $this->count_posts_by( $admin_id ) );
+	}
+
+	/**
+	 * A user who can edit the import but cannot create imports cannot clone it.
+	 */
+	public function test_clone_import_denies_user_without_create_capability() {
+		$owner_id          = $this->factory->user->create( array( 'role' => 'author' ) );
+		$import_id         = $this->create_import( $owner_id );
+		$cap               = get_post_type_object( 'feedzy_imports' )->cap;
+		$create_posts      = $cap->create_posts;
+		$cap->create_posts = 'feedzy_create_imports_test';
+
+		wp_set_current_user( $owner_id );
+
+		try {
+			$message = $this->clone_import( $import_id );
+		} finally {
+			$cap->create_posts = $create_posts;
+		}
+
+		$this->assertSame( 'You do not have permission to do this.', $message );
+		$this->assertSame( 1, $this->count_posts_by( $owner_id ) );
+	}
+
+	/**
+	 * The owner of an import can clone it into a new draft.
+	 */
+	public function test_clone_import_allows_owner() {
+		$owner_id  = $this->factory->user->create( array( 'role' => 'author' ) );
+		$import_id = $this->create_import( $owner_id );
+		update_post_meta( $import_id, 'source', 'https://example.com/feed' );
+
+		wp_set_current_user( $owner_id );
+
+		$this->assertSame( 'redirect', $this->clone_import( $import_id ) );
+
+		$clones = get_posts(
+			array(
+				'post_type'   => 'feedzy_imports',
+				'post_status' => 'draft',
+				'author'      => $owner_id,
+			)
+		);
+		$this->assertCount( 1, $clones );
+		$this->assertSame( 'https://example.com/feed', get_post_meta( $clones[0]->ID, 'source', true ) );
+	}
+
+	/**
 	 * Saving without the taxonomy selector having loaded keeps the saved Post Taxonomy (#1385).
 	 */
 	public function test_save_keeps_post_terms_when_selector_not_loaded_1385() {
@@ -903,6 +982,56 @@ class Test_Feedzy_Import extends WP_UnitTestCase {
 				'post_type'   => 'feedzy_imports',
 				'post_status' => 'publish',
 				'post_author' => $owner_id,
+			)
+		);
+	}
+
+	/**
+	 * Runs the clone action for a post as the current user.
+	 *
+	 * @param int $post_id The post to clone.
+	 * @return string The wp_die() message, or 'redirect' when the clone succeeded.
+	 */
+	private function clone_import( int $post_id ): string {
+		$_GET = array(
+			'feedzy_job_id' => $post_id,
+			'clone_import'  => wp_create_nonce( FEEDZY_BASENAME ),
+		);
+
+		$stop_redirect = static function () {
+			throw new WPDieException( 'redirect' );
+		};
+		add_filter( 'wp_redirect', $stop_redirect );
+
+		$import = new Feedzy_Rss_Feeds_Import( 'feedzy-rss-feeds', '1.2.0' );
+		try {
+			$import->feedzy_clone_import_job();
+			$message = '';
+		} catch ( WPDieException $e ) {
+			$message = $e->getMessage();
+		} finally {
+			remove_filter( 'wp_redirect', $stop_redirect );
+			$_GET = array();
+		}
+
+		return $message;
+	}
+
+	/**
+	 * Counts the imports, posts and pages owned by a user, in any status.
+	 *
+	 * @param int $user_id The author.
+	 * @return int The number of posts.
+	 */
+	private function count_posts_by( int $user_id ): int {
+		return count(
+			get_posts(
+				array(
+					'post_type'   => array( 'feedzy_imports', 'post', 'page' ),
+					'post_status' => 'any',
+					'author'      => $user_id,
+					'fields'      => 'ids',
+				)
 			)
 		);
 	}
