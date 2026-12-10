@@ -2708,7 +2708,8 @@ class Feedzy_Rss_Feeds_Admin extends Feedzy_Rss_Feeds_Admin_Abstract {
 	 * Setup wizard process.
 	 */
 	public function feedzy_wizard_step_process() {
-		if ( ! feedzy_current_user_can() ) {
+		// Same capability as the Setup Wizard screen: the steps write the site-wide wizard state.
+		if ( ! current_user_can( 'manage_options' ) ) {
 			return wp_send_json( array( 'status' => 0 ) );
 		}
 

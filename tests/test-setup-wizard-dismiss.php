@@ -226,16 +226,15 @@ class Test_Setup_Wizard_Dismiss extends WP_UnitTestCase {
 		);
 		$_REQUEST = $_POST;
 
-		$died = '';
 		ob_start();
 		try {
 			$this->admin->feedzy_wizard_step_process();
 		} catch ( WPDieException $e ) {
-			$died = $e->getMessage();
+			unset( $e );
 		}
-		ob_end_clean();
+		$response = json_decode( (string) ob_get_clean(), true );
 
-		$this->assertSame( 'You do not have permission to do this.', $died );
+		$this->assertSame( array( 'status' => 0 ), $response );
 		$this->assert_wizard_untouched();
 	}
 }

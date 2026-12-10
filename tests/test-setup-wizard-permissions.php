@@ -42,11 +42,35 @@ class Test_Setup_Wizard_Permissions extends WP_UnitTestCase {
 	}
 
 	/**
-	 * An Author, who cannot create pages, cannot create the Feedzy Demo Page.
+	 * An Author cannot replace the site-wide wizard feed through step 2.
 	 */
-	public function test_create_draft_page_denies_author_without_page_creation() {
+	public function test_step_2_denies_author_and_keeps_wizard_feed() {
+		add_filter( 'pre_http_request', array( $this, 'mock_feed_response' ), 10, 3 );
 		wp_set_current_user( self::factory()->user->create( array( 'role' => 'author' ) ) );
+
+		$_POST    = array(
+			'security'       => wp_create_nonce( FEEDZY_BASEFILE ),
+			'step'           => 'step_2',
+			'feed'           => 'https://author.example.com/feed',
+			'integrate_with' => '',
+		);
+		$admin    = new Feedzy_Rss_Feeds_Admin( 'feedzy-rss-feeds', Feedzy_Rss_Feeds::get_version() );
+		$response = $this->run_handler( array( $admin, 'feedzy_wizard_step_process' ) );
+
+		remove_filter( 'pre_http_request', array( $this, 'mock_feed_response' ) );
+
+		$this->assertSame( array( 'status' => 0 ), $response );
+		$this->assertSame( array( 'feed' => 'https://example.com/feed' ), get_option( 'feedzy_wizard_data' ) );
+	}
+
+	/**
+	 * A user who can open the wizard but cannot create pages cannot create the Feedzy Demo Page.
+	 */
+	public function test_create_draft_page_denies_user_without_page_creation() {
+		add_role( 'feedzy_options_only', 'Options only', array( 'read' => true, 'manage_options' => true ) );
+		wp_set_current_user( self::factory()->user->create( array( 'role' => 'feedzy_options_only' ) ) );
 		$response = $this->create_draft_page();
+		remove_role( 'feedzy_options_only' );
 
 		$this->assertFalse( $response['success'] );
 		$this->assertSame( 0, (int) post_exists( 'Feedzy Demo Page', '', '', 'page' ) );
@@ -68,18 +92,53 @@ class Test_Setup_Wizard_Permissions extends WP_UnitTestCase {
 	}
 
 	/**
-	 * An Author can still run the wizard on their own Setup Wizard import.
+	 * An Author cannot run the wizard import step, even on a Setup Wizard import they own.
 	 */
-	public function test_wizard_import_feed_allows_owner_author() {
+	public function test_wizard_import_feed_denies_author() {
 		$author_id = self::factory()->user->create( array( 'role' => 'author' ) );
 		$import_id = $this->create_wizard_import( $author_id );
 
 		wp_set_current_user( $author_id );
 		$response = $this->wizard_import_feed();
 
+		$this->assertFalse( $response['success'] );
+		$this->assertSame( 'https://admin.example.com/feed', get_post_meta( $import_id, 'source', true ) );
+		$this->assertSame( array( 'feed' => 'https://example.com/feed' ), get_option( 'feedzy_wizard_data' ) );
+	}
+
+	/**
+	 * An Administrator can run the wizard import step.
+	 */
+	public function test_wizard_import_feed_allows_admin() {
+		$admin_id  = self::factory()->user->create( array( 'role' => 'administrator' ) );
+		$import_id = $this->create_wizard_import( $admin_id );
+
+		wp_set_current_user( $admin_id );
+		$response = $this->wizard_import_feed();
+
 		$this->assertTrue( $response['status'] );
 		$this->assertSame( 'https://example.com/feed', get_post_meta( $import_id, 'source', true ) );
 		$this->assertSame( 'post', get_post_meta( $import_id, 'import_post_type', true ) );
+	}
+
+	/**
+	 * Serve a one-item RSS feed instead of making a network request.
+	 *
+	 * @param false|array<string, mixed>|WP_Error $response    Preempted response.
+	 * @param array<string, mixed>                $parsed_args Request arguments.
+	 * @param string                              $url         Request URL.
+	 * @return array{headers: array<string, string>, body: string, response: array{code: int, message: string}, cookies: array<int, mixed>}
+	 */
+	public function mock_feed_response( $response, $parsed_args, $url ): array {
+		return array(
+			'headers'  => array( 'content-type' => 'application/rss+xml' ),
+			'body'     => '<?xml version="1.0"?><rss version="2.0"><channel><title>Author feed</title><link>https://author.example.com/</link><description>d</description><item><title>Item</title><link>https://author.example.com/1</link></item></channel></rss>',
+			'response' => array(
+				'code'    => 200,
+				'message' => 'OK',
+			),
+			'cookies'  => array(),
+		);
 	}
 
 	/**
