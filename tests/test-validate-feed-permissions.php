@@ -61,7 +61,38 @@ class Test_Validate_Feed_Permissions extends WP_UnitTestCase {
 	 * Issue #1057: a valid nonce without edit_posts must not trigger a fetch.
 	 */
 	public function test_1057_user_without_edit_posts_cannot_validate_feed(): void {
-		$admin = new class() extends Feedzy_Rss_Feeds_Admin {
+		$admin    = $this->get_admin();
+		$response = $this->validate_as( self::factory()->user->create( array( 'role' => 'subscriber' ) ), $admin );
+
+		$this->assertFalse( $response['success'] );
+		$this->assertSame( 'You do not have permission to do this.', $response['data']['message'] );
+		$this->assertSame( 0, $admin->fetches );
+	}
+
+	/**
+	 * Issue #1057: Widgets editor users (edit_theme_options only) can still validate feeds.
+	 */
+	public function test_1057_widgets_editor_user_can_validate_feed(): void {
+		add_role( 'feedzy_widgets_only', 'Widgets only', array( 'read' => true, 'edit_theme_options' => true ) );
+
+		$admin    = $this->get_admin();
+		$user_id  = self::factory()->user->create( array( 'role' => 'feedzy_widgets_only' ) );
+		$response = $this->validate_as( $user_id, $admin );
+
+		remove_role( 'feedzy_widgets_only' );
+
+		$this->assertTrue( $response['success'] );
+		$this->assertSame( 'success', $response['data']['results'][0]['status'] );
+		$this->assertSame( 1, $admin->fetches );
+	}
+
+	/**
+	 * Admin instance whose fetch_feed() returns a one-item stub feed and counts calls.
+	 *
+	 * @return Feedzy_Rss_Feeds_Admin&object{fetches: int}
+	 */
+	private function get_admin() {
+		return new class() extends Feedzy_Rss_Feeds_Admin {
 			/**
 			 * Number of fetch_feed() calls.
 			 *
@@ -75,11 +106,33 @@ class Test_Validate_Feed_Permissions extends WP_UnitTestCase {
 
 			public function fetch_feed( $feed_url, $cache = '12_hours', $sc = '' ) {
 				++$this->fetches;
-				return new WP_Error( 'unexpected', 'fetch_feed() should not run' );
+				return new class() {
+					public function get_item_quantity(): int {
+						return 1;
+					}
+
+					public function get_title(): string {
+						return 'Example';
+					}
+
+					public function error() {
+						return null;
+					}
+				};
 			}
 		};
+	}
 
-		wp_set_current_user( self::factory()->user->create( array( 'role' => 'subscriber' ) ) );
+	/**
+	 * Run validate_feed() as the given user and decode the first JSON response.
+	 *
+	 * @param int                    $user_id User to run the request as.
+	 * @param Feedzy_Rss_Feeds_Admin $admin   Admin instance to call.
+	 *
+	 * @return array{success: bool, data: array<string, mixed>}
+	 */
+	private function validate_as( int $user_id, Feedzy_Rss_Feeds_Admin $admin ): array {
+		wp_set_current_user( $user_id );
 		$_POST['nonce']    = wp_create_nonce( FEEDZY_BASEFILE );
 		$_POST['feed_url'] = 'https://example.com/feed';
 
@@ -92,10 +145,8 @@ class Test_Validate_Feed_Permissions extends WP_UnitTestCase {
 		ob_end_clean();
 
 		$response = json_decode( (string) $this->first_response, true );
-
 		$this->assertIsArray( $response, 'Expected a JSON response, got: ' . $this->first_response );
-		$this->assertFalse( $response['success'] );
-		$this->assertSame( 'You do not have permission to do this.', $response['data']['message'] );
-		$this->assertSame( 0, $admin->fetches );
+
+		return $response;
 	}
 }

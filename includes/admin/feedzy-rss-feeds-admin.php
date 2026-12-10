@@ -3708,7 +3708,8 @@ class Feedzy_Rss_Feeds_Admin extends Feedzy_Rss_Feeds_Admin_Abstract {
 				wp_send_json_error( array( 'message' => __( 'Security check failed.', 'feedzy-rss-feeds' ) ) );
 			}
 
-			if ( ! current_user_can( 'edit_posts' ) ) {
+			// The Feedzy blocks also run in the block Widgets editor, which requires edit_theme_options.
+			if ( ! current_user_can( 'edit_posts' ) && ! current_user_can( 'edit_theme_options' ) ) {
 				wp_send_json_error( array( 'message' => __( 'You do not have permission to do this.', 'feedzy-rss-feeds' ) ), 403 );
 			}
 
