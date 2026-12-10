@@ -125,14 +125,14 @@ class Test_Kses_Iframe_Scope extends WP_UnitTestCase {
 			'post_type'         => 'feedzy_imports',
 			'feedzy_meta_data'  => array(
 				'import_post_type'    => 'post',
-				'import_post_content' => '<iframe src="[#item_custom_media:url]" width="560"></iframe>[#item_content]<iframe src="[#item_custom_media:thumb]" height="315">',
+				'import_post_content' => '<iframe src="[#item_custom_media:url]" width="560"></iframe>[#item_content]<iframe src="[#item_custom_media:thumb]" height="315"></iframe>',
 			),
 		);
 		do_action( 'save_post_feedzy_imports', $import_id, get_post( $import_id ) );
 
 		$template = stripslashes( urldecode( (string) get_post_meta( $import_id, 'import_post_content', true ) ) );
 		$this->assertStringContainsString( '<iframe src="[#item_custom_media:url]" width="560"></iframe>', $template );
-		$this->assertStringContainsString( '<iframe src="[#item_custom_media:thumb]" height="315">', $template );
+		$this->assertStringContainsString( '<iframe src="[#item_custom_media:thumb]" height="315"></iframe>', $template );
 		$this->assertStringNotContainsString( '<iframe', wp_kses( self::IFRAME, 'pre_comment_content' ) );
 	}
 
@@ -164,7 +164,8 @@ class Test_Kses_Iframe_Scope extends WP_UnitTestCase {
 		$posts = get_posts( array( 'post_type' => 'post', 'numberposts' => -1 ) );
 		$this->assertNotEmpty( $posts );
 		foreach ( $posts as $post ) {
-			$this->assertStringContainsString( '<iframe src="https://www.youtube.com/embed/abc"', $post->post_content );
+			// WP 7.2+ KSES may reorder the attributes.
+			$this->assertMatchesRegularExpression( '#<iframe [^>]*src="https://www\.youtube\.com/embed/abc"#', $post->post_content );
 		}
 		$this->assertStringNotContainsString( '<iframe', wp_kses( self::IFRAME, 'pre_comment_content' ) );
 	}
@@ -182,7 +183,7 @@ class Test_Kses_Iframe_Scope extends WP_UnitTestCase {
 				'post_status' => 'publish',
 			)
 		);
-		update_post_meta( $import_id, 'import_post_content', '[#item_content]<iframe src="[#item_custom_media:url]" height="315">' );
+		update_post_meta( $import_id, 'import_post_content', '[#item_content]<iframe src="[#item_custom_media:url]" height="315"></iframe>' );
 
 		$previous_post    = $post;
 		$previous_pagenow = $pagenow;
@@ -197,7 +198,7 @@ class Test_Kses_Iframe_Scope extends WP_UnitTestCase {
 		$pagenow = $previous_pagenow;
 
 		$this->assertSame( 1, preg_match( '/name="feedzy_meta_data\[import_post_content\]"[^>]*value="([^"]*)"/', $markup, $matches ) );
-		$this->assertStringContainsString( '<iframe src="[#item_custom_media:url]" height="315">', html_entity_decode( $matches[1], ENT_QUOTES ) );
+		$this->assertStringContainsString( '<iframe src="[#item_custom_media:url]" height="315"></iframe>', html_entity_decode( $matches[1], ENT_QUOTES ) );
 		$this->assertStringNotContainsString( '<iframe', wp_kses( self::IFRAME, 'pre_comment_content' ) );
 	}
 }
