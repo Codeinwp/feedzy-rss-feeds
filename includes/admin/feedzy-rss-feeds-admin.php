@@ -57,6 +57,15 @@ class Feedzy_Rss_Feeds_Admin extends Feedzy_Rss_Feeds_Admin_Abstract {
 	private $pinned_resolve = array();
 
 	/**
+	 * Socket the request being sent may use if Requests picks the Fsockopen transport:
+	 * "tcp://ip:port" for a pinned HTTP request, '' for an HTTPS request that verifies its certificate, null to refuse it.
+	 *
+	 * @access   private
+	 * @var      string|null $fsockopen_socket
+	 */
+	private $fsockopen_socket = null;
+
+	/**
 	 * Whether a feed is being fetched, between pre_http_setup() and post_http_teardown().
 	 *
 	 * @access   private
@@ -1777,6 +1786,9 @@ class Feedzy_Rss_Feeds_Admin extends Feedzy_Rss_Feeds_Admin_Abstract {
 
 		// Pin the connection to the validated address, so a second DNS lookup cannot point it elsewhere.
 		add_action( 'http_api_curl', array( $this, 'pin_curl_resolve' ), 10, 3 );
+		add_action( 'requests-requests.before_request', array( $this, 'plan_fsockopen_socket' ), 10, 5 );
+		add_action( 'requests-fsockopen.before_request', array( $this, 'refuse_unpinned_fsockopen' ), 10, 0 );
+		add_action( 'requests-fsockopen.remote_socket', array( $this, 'pin_fsockopen_socket' ) );
 	}
 
 	/**
@@ -1788,7 +1800,11 @@ class Feedzy_Rss_Feeds_Admin extends Feedzy_Rss_Feeds_Admin_Abstract {
 		remove_filter( 'pre_http_request', array( $this, 'validate_unsafe_request' ), 10 );
 		remove_action( 'requests-requests.before_redirect', array( $this, 'validate_redirect' ) );
 		remove_action( 'http_api_curl', array( $this, 'pin_curl_resolve' ), 10 );
-		$this->pinned_resolve = array();
+		remove_action( 'requests-requests.before_request', array( $this, 'plan_fsockopen_socket' ), 10 );
+		remove_action( 'requests-fsockopen.before_request', array( $this, 'refuse_unpinned_fsockopen' ), 10 );
+		remove_action( 'requests-fsockopen.remote_socket', array( $this, 'pin_fsockopen_socket' ) );
+		$this->pinned_resolve   = array();
+		$this->fsockopen_socket = null;
 	}
 
 	/**
@@ -2054,6 +2070,67 @@ class Feedzy_Rss_Feeds_Admin extends Feedzy_Rss_Feeds_Admin_Abstract {
 
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.curl_curl_setopt
 		curl_setopt( $handle, CURLOPT_RESOLVE, array_values( $this->pinned_resolve ) );
+	}
+
+	/**
+	 * Decides which socket a request, or redirect hop, may use if it is sent over Fsockopen,
+	 * which resolves the host again and fires no http_api_curl.
+	 *
+	 * An HTTPS socket cannot be pointed at an IP without losing SNI and the peer name check,
+	 * so it may connect to its host only when the certificate is verified, which a rebound address cannot pass.
+	 *
+	 * @param string                      $url     Request URL.
+	 * @param array<string, string>       $headers Request headers.
+	 * @param array<string, mixed>|string $data    Request body.
+	 * @param string                      $type    HTTP method.
+	 * @param array<string, mixed>        $options Requests options.
+	 *
+	 * @return void
+	 */
+	public function plan_fsockopen_socket( $url, $headers, $data, $type, $options ) {
+		$parts  = wp_parse_url( (string) $url );
+		$scheme = strtolower( isset( $parts['scheme'] ) ? $parts['scheme'] : '' );
+
+		if ( 'https' === $scheme ) {
+			$verifies               = isset( $options['verify'] ) && false !== $options['verify'] && ( ! isset( $options['verifyname'] ) || false !== $options['verifyname'] );
+			$this->fsockopen_socket = $verifies ? '' : null;
+			return;
+		}
+
+		$port    = $this->get_url_port( (array) $parts, $scheme );
+		$address = strtolower( trim( isset( $parts['host'] ) ? $parts['host'] : '', '.' ) ) . ':' . $port;
+
+		// Pinned entries read "host:port:ip".
+		$this->fsockopen_socket = isset( $this->pinned_resolve[ $address ] )
+			? 'tcp://' . substr( $this->pinned_resolve[ $address ], strlen( $address ) + 1 ) . ':' . $port
+			: null;
+	}
+
+	/**
+	 * Refuses a Fsockopen request that cannot be tied to its validated address, before Requests opens the socket.
+	 *
+	 * @return void
+	 *
+	 * @throws \WpOrg\Requests\Exception When the request cannot be pinned (WP 6.2+).
+	 * @throws \Requests_Exception When the request cannot be pinned (WP < 6.2).
+	 */
+	public function refuse_unpinned_fsockopen() {
+		if ( null === $this->fsockopen_socket ) {
+			$this->abort_request( __( 'Invalid feed URL.', 'feedzy-rss-feeds' ), 'feedzy.unpinned_connection' );
+		}
+	}
+
+	/**
+	 * Connects a Fsockopen HTTP request to its validated address.
+	 *
+	 * @param string $remote_socket Socket Requests is about to open, "tcp://host:port" or "ssl://host:port".
+	 *
+	 * @return void
+	 */
+	public function pin_fsockopen_socket( &$remote_socket ) {
+		if ( ! empty( $this->fsockopen_socket ) ) {
+			$remote_socket = $this->fsockopen_socket;
+		}
 	}
 
 	/**

@@ -14,6 +14,20 @@ class Test_Request_Url_Guards extends WP_UnitTestCase {
 	private $sent = array();
 
 	/**
+	 * Whether Feedzy's URL validation was hooked when each request reached the transport, keyed by URL.
+	 *
+	 * @var array<string, bool>
+	 */
+	private $guarded = array();
+
+	/**
+	 * Sockets Fsockopen was about to open.
+	 *
+	 * @var list<string>
+	 */
+	private $sockets = array();
+
+	/**
 	 * Capture requests behind Feedzy's URL validation, which runs at priority 10.
 	 */
 	public function set_up(): void {
@@ -27,6 +41,10 @@ class Test_Request_Url_Guards extends WP_UnitTestCase {
 	 */
 	public function tear_down(): void {
 		remove_filter( 'pre_http_request', array( $this, 'capture_request' ), 11 );
+		remove_action( 'requests-requests.before_request', array( $this, 'force_fsockopen' ), 1 );
+		remove_action( 'requests-fsockopen.remote_socket', array( $this, 'capture_socket' ), 11 );
+		remove_filter( 'https_ssl_verify', '__return_false' );
+		Feedzy_Rss_Feeds::instance()->get_admin()->remove_url_guards();
 
 		parent::tear_down();
 	}
@@ -45,7 +63,8 @@ class Test_Request_Url_Guards extends WP_UnitTestCase {
 			return $preempt;
 		}
 
-		$this->sent[ $url ] = $args;
+		$this->sent[ $url ]    = $args;
+		$this->guarded[ $url ] = false !== has_filter( 'pre_http_request', array( Feedzy_Rss_Feeds::instance()->get_admin(), 'validate_unsafe_request' ) );
 
 		return array(
 			'headers'  => array( 'content-type' => 'application/rss+xml; charset=UTF-8' ),
@@ -57,6 +76,29 @@ class Test_Request_Url_Guards extends WP_UnitTestCase {
 			'cookies'  => array(),
 			'filename' => null,
 		);
+	}
+
+	/**
+	 * Send every Requests call over the Fsockopen transport.
+	 *
+	 * @param string               $url     Request URL.
+	 * @param array<string, string> $headers Request headers.
+	 * @param array<string, mixed>|string $data Request body.
+	 * @param string               $type    HTTP method.
+	 * @param array<string, mixed> $options Requests options.
+	 */
+	public function force_fsockopen( $url, $headers, $data, $type, &$options ): void {
+		$options['transport'] = \WpOrg\Requests\Transport\Fsockopen::class;
+	}
+
+	/**
+	 * Record the socket Fsockopen is about to open, then point it at a closed local port so no network is used.
+	 *
+	 * @param string $remote_socket Socket address.
+	 */
+	public function capture_socket( &$remote_socket ): void {
+		$this->sockets[] = $remote_socket;
+		$remote_socket   = 'tcp://127.0.0.1:1';
 	}
 
 	/**
@@ -111,8 +153,71 @@ class Test_Request_Url_Guards extends WP_UnitTestCase {
 		$import_info = array();
 		$this->invoke_import( 'try_save_featured_image', array( $image_url, 0, 'Post Title', &$import_info, array() ) );
 
-		$this->assertArrayHasKey( $image_url, $this->sent );
-		$this->assertFalse( has_filter( 'pre_http_request', array( Feedzy_Rss_Feeds::instance()->get_admin(), 'validate_unsafe_request' ) ) );
+		$this->assertTrue( $this->guarded[ $image_url ], 'The download must run behind the URL guards.' );
+		$this->assertFalse( has_filter( 'pre_http_request', array( Feedzy_Rss_Feeds::instance()->get_admin(), 'validate_unsafe_request' ) ), 'The guards must be lifted after the download.' );
+	}
+
+	/**
+	 * Test an image download that would go over Fsockopen without a pinned or verified connection is refused before a socket opens.
+	 */
+	public function test_1059_fsockopen_image_download_without_pinned_connection_is_refused(): void {
+		remove_filter( 'pre_http_request', array( $this, 'capture_request' ), 11 );
+		add_action( 'requests-requests.before_request', array( $this, 'force_fsockopen' ), 1, 5 );
+		add_action( 'requests-fsockopen.remote_socket', array( $this, 'capture_socket' ), 11 );
+		add_filter( 'https_ssl_verify', '__return_false' );
+
+		$import_info = array();
+		$saved       = $this->invoke_import( 'try_save_featured_image', array( 'https://93.184.216.34/feedzy-1059/image.jpg', 0, 'Post Title', &$import_info, array() ) );
+
+		$this->assertFalse( $saved );
+		$this->assertSame( array(), $this->sockets );
+	}
+
+	/**
+	 * Test a guarded Fsockopen HTTP request connects to the validated address, not to a fresh DNS answer.
+	 */
+	public function test_1059_fsockopen_http_request_connects_to_validated_address(): void {
+		$admin  = Feedzy_Rss_Feeds::instance()->get_admin();
+		$pinned = new ReflectionProperty( $admin, 'pinned_resolve' );
+		$pinned->setAccessible( true );
+
+		$admin->add_url_guards();
+		$pinned->setValue( $admin, array( 'images.feedzy.test:80' => 'images.feedzy.test:80:93.184.216.34' ) );
+
+		$this->send_fsockopen_hooks( 'http://IMAGES.feedzy.test/image.jpg', 'tcp://images.feedzy.test:80' );
+
+		$this->assertSame( array( 'tcp://93.184.216.34:80' ), $this->sockets );
+	}
+
+	/**
+	 * Test a guarded Fsockopen HTTP request to a host with no validated address is refused.
+	 */
+	public function test_1059_fsockopen_http_request_to_unpinned_host_is_refused(): void {
+		Feedzy_Rss_Feeds::instance()->get_admin()->add_url_guards();
+
+		$this->expectException( \WpOrg\Requests\Exception::class );
+		$this->send_fsockopen_hooks( 'http://images.feedzy.test/image.jpg', 'tcp://images.feedzy.test:80' );
+	}
+
+	/**
+	 * Fire the hooks Requests runs before a Fsockopen request opens its socket.
+	 *
+	 * @param string $url    Request URL.
+	 * @param string $socket Socket Fsockopen builds from the URL.
+	 */
+	private function send_fsockopen_hooks( string $url, string $socket ): void {
+		$headers = array();
+		$data    = array();
+		$type    = 'GET';
+		$options = array(
+			'verify'     => true,
+			'verifyname' => true,
+		);
+		do_action_ref_array( 'requests-requests.before_request', array( &$url, &$headers, &$data, &$type, &$options ) );
+		do_action_ref_array( 'requests-fsockopen.before_request', array() );
+
+		add_action( 'requests-fsockopen.remote_socket', array( $this, 'capture_socket' ), 11 );
+		do_action_ref_array( 'requests-fsockopen.remote_socket', array( &$socket ) );
 	}
 
 	/**
