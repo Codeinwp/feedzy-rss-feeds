@@ -4715,6 +4715,16 @@ class Feedzy_Rss_Feeds_Import {
 		$post_title = __( 'Setup Wizard', 'feedzy-rss-feeds' );
 		$job_id     = post_exists( $post_title, '', '', 'feedzy_imports' );
 
+		if ( ! feedzy_current_user_can_write_post( $job_id, 'feedzy_imports' ) ) {
+			wp_send_json(
+				array(
+					'status'  => 0,
+					'message' => esc_html__( 'You do not have permission to do this.', 'feedzy-rss-feeds' ),
+				),
+				403
+			);
+		}
+
 		$response = array(
 			'status' => 0,
 		);

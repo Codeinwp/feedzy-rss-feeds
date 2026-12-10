@@ -3101,7 +3101,16 @@ class Feedzy_Rss_Feeds_Admin extends Feedzy_Rss_Feeds_Admin_Abstract {
 		}
 		$post_title = __( 'Feedzy Demo Page', 'feedzy-rss-feeds' );
 		$page_id    = post_exists( $post_title, '', '', 'page' );
-		$args       = array(
+		if ( ! feedzy_current_user_can_write_post( $page_id, 'page' ) ) {
+			wp_send_json(
+				array(
+					'status'  => 0,
+					'message' => esc_html__( 'You do not have permission to do this.', 'feedzy-rss-feeds' ),
+				),
+				403
+			);
+		}
+		$args = array(
 			'post_type'    => 'page',
 			'post_title'   => $post_title,
 			'post_content' => $add_basic_shortcode ? $basic_shortcode : '',

@@ -668,6 +668,21 @@ function feedzy_current_user_can() {
 }
 
 /**
+ * Check whether the current user may edit an existing post, or create one when there is none.
+ *
+ * @param int    $post_id   Existing post ID, or 0 when a new post would be inserted.
+ * @param string $post_type Post type of the post to insert.
+ * @return bool
+ */
+function feedzy_current_user_can_write_post( int $post_id, string $post_type ): bool {
+	if ( $post_id ) {
+		return current_user_can( 'edit_post', $post_id );
+	}
+	$post_type_object = get_post_type_object( $post_type );
+	return null !== $post_type_object && current_user_can( $post_type_object->cap->create_posts );
+}
+
+/**
  * Show import tour.
  *
  * @return bool
