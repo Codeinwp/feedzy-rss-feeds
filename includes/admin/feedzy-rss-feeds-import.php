@@ -2015,7 +2015,7 @@ class Feedzy_Rss_Feeds_Import {
 
 		if ( ! feedzy_can_import_as( (int) $job->post_author, (string) $import_post_type, (string) $import_post_status, (int) $import_post_author ) ) {
 			Feedzy_Rss_Feeds_Log::error(
-				__( 'The import author is not allowed to create posts with this post type, post status or post author.', 'feedzy-rss-feeds' ),
+				__( 'You do not have permission to do this.', 'feedzy-rss-feeds' ),
 				array(
 					'job_id'             => $job->ID,
 					'import_post_type'   => $import_post_type,

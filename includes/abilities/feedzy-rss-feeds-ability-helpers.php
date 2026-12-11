@@ -1069,7 +1069,7 @@ class Feedzy_Rss_Feeds_Ability_Helpers {
 
 		return new WP_Error(
 			'feedzy_import_target_forbidden',
-			__( 'You are not allowed to import posts with this post type, post status or post author.', 'feedzy-rss-feeds' ),
+			__( 'You do not have permission to do this.', 'feedzy-rss-feeds' ),
 			array( 'status' => 403 )
 		);
 	}
