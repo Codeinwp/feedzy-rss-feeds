@@ -659,26 +659,7 @@ class Test_Feedzy_Import extends WP_UnitTestCase {
 		$author_post_id = $this->factory->post->create( array( 'post_author' => $author_id ) );
 		update_post_meta( $author_post_id, 'feedzy_item_url', 'https://tests.example.com/beta' );
 
-		$mock_feed = function ( $preempt, $args, $url ) use ( $feed_url ) {
-			if ( $url !== $feed_url ) {
-				return $preempt;
-			}
-			return array(
-				'headers'  => array( 'content-type' => 'application/rss+xml; charset=UTF-8' ),
-				'body'     => file_get_contents( __DIR__ . '/fixtures/sample-feed.xml' ),
-				'response' => array( 'code' => 200, 'message' => 'OK' ),
-				'cookies'  => array(),
-				'filename' => '',
-			);
-		};
-		add_filter( 'pre_http_request', $mock_feed, 10, 3 );
-
-		$import = new Feedzy_Rss_Feeds_Import( 'feedzy-rss-feeds', '1.2.0' );
-		$method = new ReflectionMethod( $import, 'run_job_logic' );
-		$method->setAccessible( true );
-		$method->invoke( $import, get_post( $import_id ), 10 );
-
-		remove_filter( 'pre_http_request', $mock_feed, 10 );
+		$this->run_fixture_import( $import_id );
 
 		$this->assertInstanceOf( WP_Post::class, get_post( $admin_post_id ) );
 		$this->assertNull( get_post( $author_post_id ) );
@@ -1120,7 +1101,7 @@ class Test_Feedzy_Import extends WP_UnitTestCase {
 		$author_id = $this->factory->user->create( array( 'role' => 'author' ) );
 		$import_id = $this->create_target_import_1053( $author_id, 'page', 0 );
 
-		$this->assertSame( 0, $this->run_import_1053( $import_id ) );
+		$this->assertSame( 0, $this->run_fixture_import( $import_id ) );
 		$this->assertSame( array(), get_posts( array( 'post_type' => 'page', 'post_status' => 'any', 'fields' => 'ids' ) ) );
 		$this->assertNotEmpty( get_post_meta( $import_id, 'import_errors', true ) );
 	}
@@ -1133,7 +1114,7 @@ class Test_Feedzy_Import extends WP_UnitTestCase {
 		$author_id = $this->factory->user->create( array( 'role' => 'author' ) );
 		$import_id = $this->create_target_import_1053( $author_id, 'post', $admin_id );
 
-		$this->assertSame( 0, $this->run_import_1053( $import_id ) );
+		$this->assertSame( 0, $this->run_fixture_import( $import_id ) );
 		$this->assertSame( 0, $this->count_posts_by( $admin_id ) );
 	}
 
@@ -1145,7 +1126,7 @@ class Test_Feedzy_Import extends WP_UnitTestCase {
 		$editor_id = $this->factory->user->create( array( 'role' => 'editor' ) );
 		$import_id = $this->create_target_import_1053( $editor_id, 'page', $author_id );
 
-		$this->assertGreaterThan( 0, $this->run_import_1053( $import_id ) );
+		$this->assertGreaterThan( 0, $this->run_fixture_import( $import_id ) );
 		$this->assertNotEmpty( get_posts( array( 'post_type' => 'page', 'author' => $author_id, 'fields' => 'ids' ) ) );
 	}
 
@@ -1241,6 +1222,168 @@ class Test_Feedzy_Import extends WP_UnitTestCase {
 	}
 
 	/**
+	 * Targets checked for a contributor who owns the import.
+	 *
+	 * @return array<string, array{0: string, 1: string, 2: bool, 3: bool}>
+	 */
+	public function contributor_import_targets_1053(): array {
+		return array(
+			'draft'                    => array( 'post', 'draft', false, true ),
+			'pending'                  => array( 'post', 'pending', false, true ),
+			'publish'                  => array( 'post', 'publish', false, false ),
+			'private'                  => array( 'post', 'private', false, false ),
+			'future'                   => array( 'post', 'future', false, false ),
+			'empty type and status'    => array( '', '', false, true ),
+			'owner as the post author' => array( 'post', 'draft', true, true ),
+		);
+	}
+
+	/**
+	 * The status rules allow a contributor drafts and pending posts only.
+	 *
+	 * @dataProvider contributor_import_targets_1053
+	 *
+	 * @param string $post_type   Post type of the imported posts.
+	 * @param string $post_status Status of the imported posts.
+	 * @param bool   $owner_named Whether the owner is set as the imported-post author.
+	 * @param bool   $allowed     Expected result.
+	 */
+	public function test_1053_can_import_as_applies_status_rules( string $post_type, string $post_status, bool $owner_named, bool $allowed ): void {
+		$owner_id = $this->factory->user->create( array( 'role' => 'contributor' ) );
+
+		$this->assertSame( $allowed, feedzy_can_import_as( $owner_id, $post_type, $post_status, $owner_named ? $owner_id : 0 ) );
+	}
+
+	/**
+	 * Stored statuses of a contributor's import and whether update-import accepts the job.
+	 *
+	 * @return array<string, array{0: string|null, 1: bool}>
+	 */
+	public function stored_statuses_1053(): array {
+		return array(
+			'stored empty status runs as draft' => array( '', true ),
+			'missing status runs as publish'    => array( null, false ),
+		);
+	}
+
+	/**
+	 * The update-import ability checks the status the import run will use.
+	 *
+	 * @dataProvider stored_statuses_1053
+	 *
+	 * @param string|null $stored  Stored `import_post_status`, or null when none is stored.
+	 * @param bool        $allowed Whether the update is accepted.
+	 */
+	public function test_1053_update_import_ability_checks_status_the_run_uses( ?string $stored, bool $allowed ): void {
+		if ( ! function_exists( 'wp_get_ability' ) ) {
+			$this->markTestSkipped( 'The WordPress Abilities API is unavailable.' );
+		}
+		add_filter(
+			'feedzy_admin_menu_capability',
+			function () {
+				return 'edit_posts';
+			}
+		);
+		$owner_id  = $this->factory->user->create( array( 'role' => 'contributor' ) );
+		$import_id = $this->factory->post->create(
+			array(
+				'post_type'   => 'feedzy_imports',
+				'post_status' => 'draft',
+				'post_author' => $owner_id,
+			)
+		);
+		update_post_meta( $import_id, 'import_post_type', 'post' );
+		if ( null !== $stored ) {
+			update_post_meta( $import_id, 'import_post_status', $stored );
+		}
+		wp_set_current_user( $owner_id );
+
+		$result = wp_get_ability( 'feedzy/update-import' )->execute(
+			array(
+				'id'    => $import_id,
+				'title' => 'Renamed',
+			)
+		);
+
+		$this->assertSame( $allowed, $result['success'], wp_json_encode( $result ) );
+	}
+
+	/**
+	 * Saving the import form with an empty status checks the `publish` status the run then uses.
+	 */
+	public function test_1053_save_checks_empty_status_as_publish(): void {
+		add_filter(
+			'feedzy_admin_menu_capability',
+			function () {
+				return 'edit_posts';
+			}
+		);
+		$owner_id  = $this->factory->user->create( array( 'role' => 'contributor' ) );
+		$import_id = $this->factory->post->create(
+			array(
+				'post_type'   => 'feedzy_imports',
+				'post_status' => 'draft',
+				'post_author' => $owner_id,
+			)
+		);
+		wp_set_current_user( $owner_id );
+
+		$_POST = array(
+			'feedzy_post_nonce' => wp_create_nonce( 'feedzy_post_nonce' ),
+			'post_type'         => 'feedzy_imports',
+			'feedzy_meta_data'  => array(
+				'import_post_type'   => 'post',
+				'import_post_status' => '',
+			),
+		);
+		do_action( 'save_post_feedzy_imports', $import_id, get_post( $import_id ) );
+
+		$this->assertFalse( metadata_exists( 'post', $import_id, 'import_post_type' ) );
+	}
+
+	/**
+	 * Running a refused import with wait reports the refusal.
+	 */
+	public function test_1053_run_import_ability_reports_refused_run(): void {
+		if ( ! function_exists( 'wp_get_ability' ) ) {
+			$this->markTestSkipped( 'The WordPress Abilities API is unavailable.' );
+		}
+		$author_id = $this->factory->user->create( array( 'role' => 'author' ) );
+		$import_id = $this->create_target_import_1053( $author_id, 'page', 0 );
+		wp_set_current_user( $author_id );
+
+		$result = wp_get_ability( 'feedzy/run-import' )->execute(
+			array(
+				'id'   => $import_id,
+				'wait' => true,
+			)
+		);
+
+		$this->assertTrue( $result['success'], wp_json_encode( $result ) );
+		$this->assertFalse( $result['data']['import_success'] );
+		$this->assertNotEmpty( $result['data']['errors'] );
+	}
+
+	/**
+	 * An import assigns only terms of taxonomies its author may assign.
+	 */
+	public function test_1053_run_skips_terms_the_job_author_cannot_assign(): void {
+		register_taxonomy( 'fz_restricted', 'post', array( 'capabilities' => array( 'assign_terms' => 'manage_options' ) ) );
+		$restricted_id = $this->factory->term->create( array( 'taxonomy' => 'fz_restricted' ) );
+		$category_id   = $this->factory->category->create();
+		$author_id     = $this->factory->user->create( array( 'role' => 'author' ) );
+		$import_id     = $this->create_target_import_1053( $author_id, 'post', 0 );
+		update_post_meta( $import_id, 'import_post_term', 'fz_restricted_' . $restricted_id . ',category_' . $category_id );
+
+		$this->assertGreaterThan( 0, $this->run_fixture_import( $import_id ) );
+
+		$imported = get_posts( array( 'author' => $author_id, 'fields' => 'ids' ) );
+		$this->assertNotEmpty( $imported );
+		$this->assertSame( array(), wp_get_object_terms( $imported, 'fz_restricted', array( 'fields' => 'ids' ) ) );
+		$this->assertContains( $category_id, wp_get_object_terms( $imported, 'category', array( 'fields' => 'ids' ) ) );
+	}
+
+	/**
 	 * Creates an import that maps a fixture feed to the given post type and post author.
 	 *
 	 * @param int    $owner_id    The import author.
@@ -1263,12 +1406,12 @@ class Test_Feedzy_Import extends WP_UnitTestCase {
 	}
 
 	/**
-	 * Runs an import against the sample feed fixture.
+	 * Runs an import with the sample feed fixture served at its source URL.
 	 *
 	 * @param int $import_id The import post ID.
 	 * @return int The number of imported items.
 	 */
-	private function run_import_1053( int $import_id ): int {
+	private function run_fixture_import( int $import_id ): int {
 		$feed_url  = get_post_meta( $import_id, 'source', true );
 		$mock_feed = function ( $preempt, $args, $url ) use ( $feed_url ) {
 			if ( $url !== $feed_url ) {

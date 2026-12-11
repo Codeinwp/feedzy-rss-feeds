@@ -11,6 +11,97 @@
 class Test_Image_Import extends WP_UnitTestCase {
 
 	/**
+	 * Whether the import author can upload files, and whether the item image is then added to the Media Library.
+	 *
+	 * @return array<string, array{0: bool}>
+	 */
+	public function upload_capabilities_1053() {
+		return array(
+			'author can upload'    => array( true ),
+			'author cannot upload' => array( false ),
+		);
+	}
+
+	/**
+	 * An import downloads featured images only for an author who may upload files.
+	 *
+	 * @dataProvider upload_capabilities_1053
+	 *
+	 * @param bool $can_upload Whether the import author has `upload_files`.
+	 */
+	public function test_1053_featured_image_requires_upload_files( $can_upload ) {
+		$feed_url  = 'https://93.184.215.14/feedzy-fixture/image-1053?test=' . wp_generate_uuid4();
+		$image_url = 'https://93.184.215.14/feedzy-fixture/image-1053.jpg';
+		add_filter(
+			'pre_http_request',
+			function ( $preempt, $args, $url ) use ( $feed_url, $image_url ) {
+				if ( $url === $image_url ) {
+					ob_start();
+					imagejpeg( imagecreatetruecolor( 8, 8 ) );
+					file_put_contents( $args['filename'], ob_get_clean() );
+					return array(
+						'headers'  => array( 'content-type' => 'image/jpeg' ),
+						'body'     => '',
+						'response' => array( 'code' => 200, 'message' => 'OK' ),
+						'cookies'  => array(),
+						'filename' => $args['filename'],
+					);
+				}
+				if ( $url !== $feed_url ) {
+					return $preempt;
+				}
+				return array(
+					'headers'  => array( 'content-type' => 'application/rss+xml' ),
+					'body'     => '<?xml version="1.0" encoding="UTF-8"?>
+						<rss version="2.0"><channel><title>Image Feed</title><link>http://feedzy.test</link><description>t</description>
+							<item><title>Pictured item</title><link>http://feedzy.test/1</link><description>Text.</description><guid>fz-1053</guid>
+								<enclosure url="' . $image_url . '" length="100" type="image/jpeg"/></item>
+						</channel></rss>',
+					'response' => array( 'code' => 200, 'message' => 'OK' ),
+					'cookies'  => array(),
+					'filename' => null,
+				);
+			},
+			10,
+			3
+		);
+
+		$author = self::factory()->user->create_and_get( array( 'role' => 'author' ) );
+		if ( ! $can_upload ) {
+			$author->remove_cap( 'upload_files' );
+			$author->add_cap( 'upload_files', false );
+		}
+		$job_id = self::factory()->post->create(
+			array(
+				'post_type'   => 'feedzy_imports',
+				'post_status' => 'publish',
+				'post_author' => $author->ID,
+			)
+		);
+		foreach ( array(
+			'source'                   => $feed_url,
+			'import_post_title'        => '[#item_title]',
+			'import_post_content'      => '[#item_content]',
+			'import_post_featured_img' => '[#item_image]',
+			'import_post_type'         => 'post',
+			'import_post_status'       => 'publish',
+		) as $key => $value ) {
+			update_post_meta( $job_id, $key, $value );
+		}
+
+		$import = new Feedzy_Rss_Feeds_Import( 'feedzy-rss-feeds', '1.2.0' );
+		$method = new ReflectionMethod( $import, 'run_job_logic' );
+		$method->setAccessible( true );
+		$this->assertSame( 1, $method->invoke( $import, get_post( $job_id ), 10 ) );
+
+		$attachments = get_posts( array( 'post_type' => 'attachment', 'post_status' => 'any', 'fields' => 'ids' ) );
+		$this->assertCount( $can_upload ? 1 : 0, $attachments );
+		foreach ( $attachments as $attachment_id ) {
+			wp_delete_attachment( $attachment_id, true );
+		}
+	}
+
+	/**
 	 * End-to-end import of a feed whose items have no images: the bundled SVG default
 	 * must not be sideloaded, and the configured global fallback thumbnail must be used.
 	 * See https://github.com/Codeinwp/feedzy-rss-feeds/issues/1277.

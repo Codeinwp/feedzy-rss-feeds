@@ -758,6 +758,10 @@ class Feedzy_Rss_Feeds_Import {
 			foreach ( array( 'import_post_type', 'import_post_status', 'import_post_author' ) as $key ) {
 				$import_target[ $key ] = (string) ( $data_meta[ $key ] ?? get_post_meta( $post_id, $key, true ) );
 			}
+			// A job without a stored status runs as `publish`, and saving an empty status deletes it.
+			if ( '' === $import_target['import_post_status'] && ( isset( $data_meta['import_post_status'] ) || ! metadata_exists( 'post', $post_id, 'import_post_status' ) ) ) {
+				$import_target['import_post_status'] = 'publish';
+			}
 			if ( ! feedzy_can_import_as( (int) $post->post_author, $import_target['import_post_type'], $import_target['import_post_status'], (int) $import_target['import_post_author'] ) ) {
 				unset( $data_meta['import_post_type'], $data_meta['import_post_status'], $data_meta['import_post_author'] );
 			}
@@ -2755,6 +2759,17 @@ class Feedzy_Rss_Feeds_Import {
 					$term_id  = array_pop( $array );
 					$taxonomy = implode( '_', $array );
 
+					$taxonomy_object = get_taxonomy( $taxonomy );
+					if ( ! $taxonomy_object || ! user_can( (int) $job->post_author, $taxonomy_object->cap->assign_terms ) ) {
+						Feedzy_Rss_Feeds_Log::warning(
+							sprintf( 'Skipped term "%1$s" with ID %2$s: the import author cannot assign it.', $taxonomy, $term_id ),
+							array(
+								'job_id' => $job->ID,
+							)
+						);
+						continue;
+					}
+
 					// If the term is not default, flag it.
 					if ( $default_category === (int) $term_id ) {
 						$has_default = true;
@@ -2933,7 +2948,7 @@ class Feedzy_Rss_Feeds_Import {
 									'job_id' => $job->ID,
 								)
 							);
-						} else {
+						} elseif ( user_can( (int) $job->post_author, 'upload_files' ) ) {
 							// if import_featured_img is a tag.
 							$img_success = $this->try_save_featured_image( $image_source_url, $new_post_id, $img_title, $import_info );
 
@@ -2942,6 +2957,13 @@ class Feedzy_Rss_Feeds_Import {
 								array(
 									'job_id'           => $job->ID,
 									'image_source_url' => $image_source_url,
+								)
+							);
+						} else {
+							Feedzy_Rss_Feeds_Log::warning(
+								sprintf( 'Skipped the featured image for post ID %1$s: the import author cannot upload files.', $new_post_id ),
+								array(
+									'job_id' => $job->ID,
 								)
 							);
 						}
@@ -3336,6 +3358,11 @@ class Feedzy_Rss_Feeds_Import {
 		$post_title = $this->sanitize_attachment_title( (string) $post_title );
 		$post_data  = $this->sanitize_attachment_post_data( $post_data );
 		$id         = $this->find_attachment_by_title( $post_title );
+
+		// Attachment output turns a reused attachment into the imported record, so reuse only one its author may edit.
+		if ( $id && ! empty( $post_data ) && ! user_can( (int) ( $post_data['post_author'] ?? 0 ), 'edit_post', $id ) ) {
+			$id = 0;
+		}
 
 		if ( ! $id ) {
 

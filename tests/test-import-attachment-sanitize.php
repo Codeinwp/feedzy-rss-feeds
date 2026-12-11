@@ -130,6 +130,28 @@ class Test_Import_Attachment_Sanitize extends WP_UnitTestCase {
 	}
 
 	/**
+	 * An attachment-type import does not turn another user's attachment with the same title into its record.
+	 */
+	public function test_attachment_import_does_not_reuse_attachment_its_author_cannot_edit(): void {
+		$existing_id = $this->upload_attachment( 'Shared title' );
+		$author_id   = self::factory()->user->create( array( 'role' => 'author' ) );
+
+		$attachment_id = $this->save_attachment_record( 'Shared title', $author_id );
+
+		$this->assertNotSame( $existing_id, $attachment_id );
+		$this->assertSame( $author_id, (int) get_post_field( 'post_author', $attachment_id ) );
+	}
+
+	/**
+	 * An attachment-type import still reuses an attachment with the same title that its author may edit.
+	 */
+	public function test_attachment_import_reuses_attachment_its_author_can_edit(): void {
+		$existing_id = $this->upload_attachment( 'Shared title' );
+
+		$this->assertSame( $existing_id, $this->save_attachment_record( 'Shared title', get_current_user_id() ) );
+	}
+
+	/**
 	 * Upload a test image as an attachment with the given title.
 	 *
 	 * @param string $title Attachment title.
@@ -172,6 +194,31 @@ class Test_Import_Attachment_Sanitize extends WP_UnitTestCase {
 		$this->assertInstanceOf( WP_Post::class, $attachment );
 
 		return $attachment;
+	}
+
+	/**
+	 * Save a generated JPEG as the record of an attachment-type import.
+	 *
+	 * @param string $title       Feed item title passed to the importer.
+	 * @param int    $post_author Author of the imported record.
+	 *
+	 * @return int Attachment ID.
+	 */
+	private function save_attachment_record( string $title, int $post_author ): int {
+		$method = new ReflectionMethod( $this->import, 'try_save_featured_image' );
+		$method->setAccessible( true );
+
+		$import_info   = array();
+		$post_data     = array(
+			'post_title'  => $title,
+			'post_author' => $post_author,
+		);
+		$attachment_id = $method->invokeArgs( $this->import, array( 'data:image/jpeg;base64,' . base64_encode( $this->jpeg_bytes() ), 0, $title, &$import_info, $post_data ) );
+
+		$this->assertIsInt( $attachment_id );
+		$this->attachment_ids[] = $attachment_id;
+
+		return $attachment_id;
 	}
 
 	/**
