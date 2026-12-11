@@ -2648,7 +2648,7 @@ class Feedzy_Rss_Feeds_Import {
 				}
 
 				if ( ! empty( $image_source_url ) ) {
-					$img_success = $this->try_save_featured_image( $image_source_url, 0, $img_title, $import_info, $new_post );
+					$img_success = $this->try_save_featured_image( $image_source_url, 0, $img_title, $import_info, $new_post, (int) $job->post_author );
 					$new_post_id = $img_success;
 
 					Feedzy_Rss_Feeds_Log::debug(
@@ -2785,8 +2785,8 @@ class Feedzy_Rss_Feeds_Import {
 					);
 				}
 
-				// If the default category is not used, remove it.
-				if ( ! $has_default ) {
+				// If the default category is not used, remove it, but only as an author who may change categories.
+				if ( ! $has_default && user_can( (int) $job->post_author, get_taxonomy( 'category' )->cap->assign_terms ) ) {
 					wp_remove_object_terms(
 						$new_post_id,
 						apply_filters(
@@ -3341,6 +3341,8 @@ class Feedzy_Rss_Feeds_Import {
 	 * either by downloading it from a remote URL or by decoding base64-encoded image data.
 	 *
 	 * If an attachment with the same title already exists, it will be reused instead of creating a new one.
+	 * For attachment output, the reused attachment becomes the imported record, so it is reused only when
+	 * the import author may edit it.
 	 *
 	 * @param string $img_source_url  The image source, which can be a remote URL or a base64-encoded data string.
 	 * @param int    $post_id         ID of the post to attach the image to.
@@ -3350,17 +3352,17 @@ class Feedzy_Rss_Feeds_Import {
 	 *                                `media_handle_sideload()`. When non-empty the
 	 *                                raw attachment ID is returned instead of the
 	 *                                boolean result of `set_post_thumbnail()`.
+	 * @param int    $job_author      Author of the import job; checked before reusing an attachment as the record.
 	 *
 	 * @return int|bool  Attachment ID when $post_data is non-empty; boolean result
 	 *                   of `set_post_thumbnail()` otherwise; false on any error.
 	 */
-	private function try_save_featured_image( $img_source_url, $post_id, $post_title, &$import_info, $post_data = array() ) {
+	private function try_save_featured_image( $img_source_url, $post_id, $post_title, &$import_info, $post_data = array(), int $job_author = 0 ) {
 		$post_title = $this->sanitize_attachment_title( (string) $post_title );
 		$post_data  = $this->sanitize_attachment_post_data( $post_data );
 		$id         = $this->find_attachment_by_title( $post_title );
 
-		// Attachment output turns a reused attachment into the imported record, so reuse only one its author may edit.
-		if ( $id && ! empty( $post_data ) && ! user_can( (int) ( $post_data['post_author'] ?? 0 ), 'edit_post', $id ) ) {
+		if ( $id && ! empty( $post_data ) && ! user_can( $job_author, 'edit_post', $id ) ) {
 			$id = 0;
 		}
 

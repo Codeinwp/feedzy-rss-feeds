@@ -1375,12 +1375,41 @@ class Test_Feedzy_Import extends WP_UnitTestCase {
 		$import_id     = $this->create_target_import_1053( $author_id, 'post', 0 );
 		update_post_meta( $import_id, 'import_post_term', 'fz_restricted_' . $restricted_id . ',category_' . $category_id );
 
-		$this->assertGreaterThan( 0, $this->run_fixture_import( $import_id ) );
+		try {
+			$this->assertGreaterThan( 0, $this->run_fixture_import( $import_id ) );
 
-		$imported = get_posts( array( 'author' => $author_id, 'fields' => 'ids' ) );
-		$this->assertNotEmpty( $imported );
-		$this->assertSame( array(), wp_get_object_terms( $imported, 'fz_restricted', array( 'fields' => 'ids' ) ) );
-		$this->assertContains( $category_id, wp_get_object_terms( $imported, 'category', array( 'fields' => 'ids' ) ) );
+			$imported = get_posts( array( 'author' => $author_id, 'fields' => 'ids' ) );
+			$this->assertNotEmpty( $imported );
+			$this->assertSame( array(), wp_get_object_terms( $imported, 'fz_restricted', array( 'fields' => 'ids' ) ) );
+			$this->assertContains( $category_id, wp_get_object_terms( $imported, 'category', array( 'fields' => 'ids' ) ) );
+		} finally {
+			unregister_taxonomy( 'fz_restricted' );
+		}
+	}
+
+	/**
+	 * A refused default category does not lead the import to remove the default category WordPress assigned.
+	 */
+	public function test_1053_run_keeps_default_category_the_job_author_cannot_change(): void {
+		$category_caps = get_taxonomy( 'category' )->cap;
+		$assign_terms  = $category_caps->assign_terms;
+		$default_id    = (int) get_option( 'default_category' );
+		$author_id     = $this->factory->user->create( array( 'role' => 'author' ) );
+		$import_id     = $this->create_target_import_1053( $author_id, 'post', 0 );
+		update_post_meta( $import_id, 'import_post_term', 'category_' . $default_id );
+
+		$category_caps->assign_terms = 'manage_options';
+		try {
+			$this->assertGreaterThan( 0, $this->run_fixture_import( $import_id ) );
+
+			$imported = get_posts( array( 'author' => $author_id, 'fields' => 'ids' ) );
+			$this->assertNotEmpty( $imported );
+			foreach ( $imported as $post_id ) {
+				$this->assertSame( array( $default_id ), wp_get_object_terms( $post_id, 'category', array( 'fields' => 'ids' ) ) );
+			}
+		} finally {
+			$category_caps->assign_terms = $assign_terms;
+		}
 	}
 
 	/**
