@@ -4762,9 +4762,8 @@ class Feedzy_Rss_Feeds_Import {
 		$wizard_data['post_type'] = $post_type;
 
 		$post_title = __( 'Setup Wizard', 'feedzy-rss-feeds' );
-		$job_id     = post_exists( $post_title, '', '', 'feedzy_imports' );
-		// The lookup matches by title only, so the found import may belong to another user.
-		feedzy_require_edit_post( (int) $job_id, 'feedzy_imports' );
+		$job_id     = feedzy_get_setup_wizard_post_id( 'feedzy_wizard_job_id', 'feedzy_imports' );
+		feedzy_require_edit_post( $job_id, 'feedzy_imports' );
 
 		$response = array(
 			'status' => 0,
@@ -4787,6 +4786,9 @@ class Feedzy_Rss_Feeds_Import {
 					'post_status' => 'draft',
 				)
 			);
+			if ( $job_id ) {
+				update_option( 'feedzy_wizard_job_id', $job_id, false );
+			}
 			Feedzy_Rss_Feeds_Usage::get_instance()->track_import_creation();
 		}
 

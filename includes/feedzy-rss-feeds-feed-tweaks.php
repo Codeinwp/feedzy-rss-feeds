@@ -688,6 +688,24 @@ function feedzy_require_edit_post( int $post_id, string $post_type ): void {
 }
 
 /**
+ * Get the ID of a post the setup wizard created earlier.
+ *
+ * Read from the option written at creation, so a post that only shares the wizard's title is never targeted.
+ *
+ * @param string $option    Option holding the post ID.
+ * @param string $post_type Expected post type.
+ * @return int Post ID, or 0 when the stored post is missing, trashed or of another type.
+ */
+function feedzy_get_setup_wizard_post_id( string $option, string $post_type ): int {
+	$post = get_post( absint( get_option( $option, 0 ) ) );
+	if ( ! $post || $post_type !== $post->post_type || 'trash' === $post->post_status ) {
+		return 0;
+	}
+
+	return $post->ID;
+}
+
+/**
  * Show import tour.
  *
  * @return bool

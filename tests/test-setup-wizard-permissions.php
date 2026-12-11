@@ -24,6 +24,8 @@ class Test_Setup_Wizard_Permissions extends WP_UnitTestCase {
 		remove_filter( 'wp_doing_ajax', '__return_true' );
 		remove_filter( 'wp_die_ajax_handler', array( $this, 'get_die_handler' ) );
 		delete_option( 'feedzy_wizard_data' );
+		delete_option( 'feedzy_wizard_job_id' );
+		delete_option( 'feedzy_wizard_page_id' );
 		$_POST    = array();
 		$_REQUEST = array();
 
@@ -77,11 +79,12 @@ class Test_Setup_Wizard_Permissions extends WP_UnitTestCase {
 	}
 
 	/**
-	 * An Administrator can still rebuild an existing Feedzy Demo Page.
+	 * An Administrator can still rebuild the Feedzy Demo Page the wizard created.
 	 */
 	public function test_create_draft_page_allows_admin() {
 		$admin_id = self::factory()->user->create( array( 'role' => 'administrator' ) );
 		$page_id  = $this->create_demo_page( self::factory()->user->create( array( 'role' => 'editor' ) ) );
+		update_option( 'feedzy_wizard_page_id', $page_id );
 
 		wp_set_current_user( $admin_id );
 		$response = $this->create_draft_page();
@@ -107,11 +110,12 @@ class Test_Setup_Wizard_Permissions extends WP_UnitTestCase {
 	}
 
 	/**
-	 * An Administrator can run the wizard import step.
+	 * An Administrator can run the wizard import step on the import the wizard created.
 	 */
 	public function test_wizard_import_feed_allows_admin() {
 		$admin_id  = self::factory()->user->create( array( 'role' => 'administrator' ) );
 		$import_id = $this->create_wizard_import( $admin_id );
+		update_option( 'feedzy_wizard_job_id', $import_id );
 
 		wp_set_current_user( $admin_id );
 		$response = $this->wizard_import_feed();
@@ -119,6 +123,41 @@ class Test_Setup_Wizard_Permissions extends WP_UnitTestCase {
 		$this->assertTrue( $response['status'] );
 		$this->assertSame( 'https://example.com/feed', get_post_meta( $import_id, 'source', true ) );
 		$this->assertSame( 'post', get_post_meta( $import_id, 'import_post_type', true ) );
+	}
+
+	/**
+	 * The wizard leaves a page that only shares the Feedzy Demo Page title and builds its own.
+	 */
+	public function test_1055_create_draft_page_ignores_page_matched_by_title() {
+		$admin_id = self::factory()->user->create( array( 'role' => 'administrator' ) );
+		$page_id  = $this->create_demo_page( $admin_id );
+
+		wp_set_current_user( $admin_id );
+		$response = $this->create_draft_page();
+
+		$this->assertSame( 'publish', get_post_status( $page_id ) );
+		$this->assertSame( 'Original content', get_post_field( 'post_content', $page_id ) );
+		$this->assertNotSame( $page_id, $response['status'] );
+		$this->assertSame( $response['status'], (int) get_option( 'feedzy_wizard_page_id' ) );
+	}
+
+	/**
+	 * The wizard leaves an import that only shares the Setup Wizard title, then reuses the one it created.
+	 */
+	public function test_1055_wizard_import_feed_ignores_import_matched_by_title() {
+		$admin_id  = self::factory()->user->create( array( 'role' => 'administrator' ) );
+		$import_id = $this->create_wizard_import( $admin_id );
+
+		wp_set_current_user( $admin_id );
+		$this->wizard_import_feed();
+		$job_id = (int) get_option( 'feedzy_wizard_job_id' );
+		$this->wizard_import_feed();
+
+		$this->assertSame( 'https://admin.example.com/feed', get_post_meta( $import_id, 'source', true ) );
+		$this->assertNotSame( 0, $job_id );
+		$this->assertNotSame( $import_id, $job_id );
+		$this->assertSame( $job_id, (int) get_option( 'feedzy_wizard_job_id' ) );
+		$this->assertSame( 'https://example.com/feed', get_post_meta( $job_id, 'source', true ) );
 	}
 
 	/**
