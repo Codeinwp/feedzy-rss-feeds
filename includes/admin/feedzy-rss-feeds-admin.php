@@ -3234,7 +3234,7 @@ class Feedzy_Rss_Feeds_Admin extends Feedzy_Rss_Feeds_Admin_Abstract {
 			$basic_shortcode = wp_slash( $this->feedzy_block_editor_content( $wizard_data ) );
 		}
 		$post_title = __( 'Feedzy Demo Page', 'feedzy-rss-feeds' );
-		$page_id    = feedzy_get_setup_wizard_post_id( 'feedzy_wizard_page_id', 'page' );
+		$page_id    = feedzy_get_setup_wizard_post_id( 'feedzy_wizard_page_id', 'page', $post_title );
 		feedzy_require_edit_post( $page_id, 'page' );
 		$args = array(
 			'post_type'    => 'page',

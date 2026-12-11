@@ -691,14 +691,16 @@ function feedzy_require_edit_post( int $post_id, string $post_type ): void {
  * Get the ID of a post the setup wizard created earlier.
  *
  * Read from the option written at creation, so a post that only shares the wizard's title is never targeted.
+ * Once the post is renamed or published it belongs to the user, and the wizard creates a new one instead.
  *
- * @param string $option    Option holding the post ID.
- * @param string $post_type Expected post type.
- * @return int Post ID, or 0 when the stored post is missing, trashed or of another type.
+ * @param string $option     Option holding the post ID.
+ * @param string $post_type  Expected post type.
+ * @param string $post_title Title the wizard gave the post.
+ * @return int Post ID, or 0 when the stored post is missing or no longer the wizard's untouched draft.
  */
-function feedzy_get_setup_wizard_post_id( string $option, string $post_type ): int {
+function feedzy_get_setup_wizard_post_id( string $option, string $post_type, string $post_title ): int {
 	$post = get_post( absint( get_option( $option, 0 ) ) );
-	if ( ! $post || $post_type !== $post->post_type || 'trash' === $post->post_status ) {
+	if ( ! $post || $post_type !== $post->post_type || 'draft' !== $post->post_status || $post_title !== $post->post_title ) {
 		return 0;
 	}
 

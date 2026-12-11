@@ -4762,7 +4762,7 @@ class Feedzy_Rss_Feeds_Import {
 		$wizard_data['post_type'] = $post_type;
 
 		$post_title = __( 'Setup Wizard', 'feedzy-rss-feeds' );
-		$job_id     = feedzy_get_setup_wizard_post_id( 'feedzy_wizard_job_id', 'feedzy_imports' );
+		$job_id     = feedzy_get_setup_wizard_post_id( 'feedzy_wizard_job_id', 'feedzy_imports', $post_title );
 		feedzy_require_edit_post( $job_id, 'feedzy_imports' );
 
 		$response = array(

@@ -83,7 +83,7 @@ class Test_Setup_Wizard_Permissions extends WP_UnitTestCase {
 	 */
 	public function test_create_draft_page_allows_admin() {
 		$admin_id = self::factory()->user->create( array( 'role' => 'administrator' ) );
-		$page_id  = $this->create_demo_page( self::factory()->user->create( array( 'role' => 'editor' ) ) );
+		$page_id  = $this->create_demo_page( self::factory()->user->create( array( 'role' => 'editor' ) ), 'draft' );
 		update_option( 'feedzy_wizard_page_id', $page_id );
 
 		wp_set_current_user( $admin_id );
@@ -114,7 +114,7 @@ class Test_Setup_Wizard_Permissions extends WP_UnitTestCase {
 	 */
 	public function test_wizard_import_feed_allows_admin() {
 		$admin_id  = self::factory()->user->create( array( 'role' => 'administrator' ) );
-		$import_id = $this->create_wizard_import( $admin_id );
+		$import_id = $this->create_wizard_import( $admin_id, 'draft' );
 		update_option( 'feedzy_wizard_job_id', $import_id );
 
 		wp_set_current_user( $admin_id );
@@ -161,6 +161,53 @@ class Test_Setup_Wizard_Permissions extends WP_UnitTestCase {
 	}
 
 	/**
+	 * A re-run leaves the demo page the user renamed and published, and builds a new one.
+	 */
+	public function test_1055_create_draft_page_leaves_renamed_published_page() {
+		wp_set_current_user( self::factory()->user->create( array( 'role' => 'administrator' ) ) );
+		$page_id = $this->create_draft_page()['status'];
+		wp_update_post(
+			array(
+				'ID'           => $page_id,
+				'post_title'   => 'About Us',
+				'post_content' => 'About content',
+				'post_status'  => 'publish',
+			)
+		);
+		update_post_meta( $page_id, 'about_meta', 'kept' );
+
+		$response = $this->create_draft_page();
+
+		$this->assertSame( 'About Us', get_post_field( 'post_title', $page_id ) );
+		$this->assertSame( 'About content', get_post_field( 'post_content', $page_id ) );
+		$this->assertSame( 'publish', get_post_status( $page_id ) );
+		$this->assertSame( 'kept', get_post_meta( $page_id, 'about_meta', true ) );
+		$this->assertNotSame( $page_id, $response['status'] );
+		$this->assertSame( $response['status'], (int) get_option( 'feedzy_wizard_page_id' ) );
+	}
+
+	/**
+	 * A re-run leaves the wizard import the user renamed and configured, and creates a new one.
+	 */
+	public function test_1055_wizard_import_feed_leaves_renamed_import() {
+		wp_set_current_user( self::factory()->user->create( array( 'role' => 'administrator' ) ) );
+		$this->wizard_import_feed();
+		$job_id = (int) get_option( 'feedzy_wizard_job_id' );
+		wp_update_post(
+			array(
+				'ID'         => $job_id,
+				'post_title' => 'News import',
+			)
+		);
+		update_post_meta( $job_id, 'source', 'https://admin.example.com/news' );
+
+		$this->wizard_import_feed();
+
+		$this->assertSame( 'https://admin.example.com/news', get_post_meta( $job_id, 'source', true ) );
+		$this->assertNotSame( $job_id, (int) get_option( 'feedzy_wizard_job_id' ) );
+	}
+
+	/**
 	 * Serve a one-item RSS feed instead of making a network request.
 	 *
 	 * @param false|array<string, mixed>|WP_Error $response    Preempted response.
@@ -181,18 +228,19 @@ class Test_Setup_Wizard_Permissions extends WP_UnitTestCase {
 	}
 
 	/**
-	 * Create a published Feedzy Demo Page.
+	 * Create a Feedzy Demo Page.
 	 *
-	 * @param int $owner_id Page author.
+	 * @param int    $owner_id Page author.
+	 * @param string $status   Page status.
 	 * @return int Page ID.
 	 */
-	private function create_demo_page( int $owner_id ): int {
+	private function create_demo_page( int $owner_id, string $status = 'publish' ): int {
 		$page_id = self::factory()->post->create(
 			array(
 				'post_type'    => 'page',
 				'post_title'   => 'Feedzy Demo Page',
 				'post_content' => 'Original content',
-				'post_status'  => 'publish',
+				'post_status'  => $status,
 				'post_author'  => $owner_id,
 			)
 		);
@@ -203,15 +251,16 @@ class Test_Setup_Wizard_Permissions extends WP_UnitTestCase {
 	/**
 	 * Create a Setup Wizard import with a source.
 	 *
-	 * @param int $owner_id Import author.
+	 * @param int    $owner_id Import author.
+	 * @param string $status   Import status.
 	 * @return int Import ID.
 	 */
-	private function create_wizard_import( int $owner_id ): int {
+	private function create_wizard_import( int $owner_id, string $status = 'publish' ): int {
 		$import_id = self::factory()->post->create(
 			array(
 				'post_type'   => 'feedzy_imports',
 				'post_title'  => 'Setup Wizard',
-				'post_status' => 'publish',
+				'post_status' => $status,
 				'post_author' => $owner_id,
 			)
 		);
