@@ -1043,6 +1043,47 @@ class Feedzy_Rss_Feeds_Ability_Helpers {
 	}
 
 	/**
+	 * Validate that the job author may create imported posts with the requested post type, status and author.
+	 *
+	 * @param  array<string, mixed> $input Caller-supplied fields; `id` names the job being updated.
+	 *
+	 * @return true|WP_Error
+	 */
+	public static function validate_import_target( array $input ) {
+		$job_id = isset( $input['id'] ) ? (int) $input['id'] : 0;
+		$target = array();
+		foreach ( array( 'import_post_type', 'import_post_author' ) as $key ) {
+			$target[ $key ] = (string) ( $input[ $key ] ?? ( $job_id ? get_post_meta( $job_id, $key, true ) : '' ) );
+		}
+
+		// A job without a stored status runs as `publish`, and saving an empty status deletes it.
+		// A stored empty status is passed through, so it is checked as the `draft` the run uses.
+		$status = (string) ( $input['import_post_status'] ?? '' );
+		if ( ! isset( $input['import_post_status'] ) && $job_id && metadata_exists( 'post', $job_id, 'import_post_status' ) ) {
+			$status = (string) get_post_meta( $job_id, 'import_post_status', true );
+		} elseif ( '' === $status ) {
+			$status = 'publish';
+		}
+
+		$author = '' !== $target['import_post_author'] ? get_user_by( is_numeric( $target['import_post_author'] ) ? 'ID' : 'login', $target['import_post_author'] ) : false;
+
+		if ( feedzy_can_import_as(
+			$job_id ? (int) get_post_field( 'post_author', $job_id ) : get_current_user_id(),
+			$target['import_post_type'],
+			$status,
+			$author ? $author->ID : 0
+		) ) {
+			return true;
+		}
+
+		return new WP_Error(
+			'feedzy_import_target_forbidden',
+			__( 'You do not have permission to do this.', 'feedzy-rss-feeds' ),
+			array( 'status' => 403 )
+		);
+	}
+
+	/**
 	 * Build structured import-job status data from post metas.
 	 *
 	 * @param  WP_Post $post The job post.

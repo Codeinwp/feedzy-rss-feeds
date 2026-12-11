@@ -708,6 +708,45 @@ function feedzy_get_setup_wizard_post_id( string $option, string $post_type, str
 }
 
 /**
+ * Whether the current user may publish posts of a post type; publishing a Feedzy import or feed source activates it.
+ *
+ * @param string $post_type Post type name.
+ */
+function feedzy_current_user_can_publish( string $post_type ): bool {
+	$post_type_object = get_post_type_object( $post_type );
+
+	return null !== $post_type_object && current_user_can( $post_type_object->cap->publish_posts );
+}
+
+/**
+ * Whether an import job author may create imported posts with this post type, status and author.
+ *
+ * @param int    $user_id     The import job author.
+ * @param string $post_type   Post type of the imported posts.
+ * @param string $post_status Status of the imported posts.
+ * @param int    $post_author Author of the imported posts, or 0 for the job author.
+ */
+function feedzy_can_import_as( int $user_id, string $post_type, string $post_status, int $post_author ): bool {
+	// Empty values fall back to the defaults wp_insert_post() uses.
+	$post_type_object = get_post_type_object( '' !== $post_type ? $post_type : 'post' );
+	$post_status      = '' !== $post_status ? $post_status : 'draft';
+
+	if (
+		null === $post_type_object ||
+		! in_array( $post_status, array( 'publish', 'private', 'pending', 'draft' ), true ) ||
+		! user_can( $user_id, $post_type_object->cap->create_posts )
+	) {
+		return false;
+	}
+
+	if ( in_array( $post_status, array( 'publish', 'private' ), true ) && ! user_can( $user_id, $post_type_object->cap->publish_posts ) ) {
+		return false;
+	}
+
+	return 0 === $post_author || $user_id === $post_author || user_can( $user_id, $post_type_object->cap->edit_others_posts );
+}
+
+/**
  * Show import tour.
  *
  * @return bool

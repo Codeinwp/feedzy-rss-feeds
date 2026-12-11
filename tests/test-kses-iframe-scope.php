@@ -147,6 +147,7 @@ class Test_Kses_Iframe_Scope extends WP_UnitTestCase {
 			array(
 				'post_type'   => 'feedzy_imports',
 				'post_status' => 'publish',
+				'post_author' => self::factory()->user->create( array( 'role' => 'administrator' ) ),
 			)
 		);
 		update_post_meta( $import_id, 'source', 'https://example.org/feedzy-fixture/iframe-' . uniqid() . '.xml' );

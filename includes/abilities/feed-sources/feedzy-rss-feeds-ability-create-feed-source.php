@@ -76,6 +76,13 @@ class Feedzy_Rss_Feeds_Ability_Create_Feed_Source extends Feedzy_Rss_Feeds_Abili
 		$status = in_array( $input['status'] ?? 'publish', array( 'publish', 'draft' ), true )
 			? ( $input['status'] ?? 'publish' )
 			: 'publish';
+		if ( 'publish' === $status && ! feedzy_current_user_can_publish( 'feedzy_categories' ) ) {
+			return Feedzy_Rss_Feeds_Ability_Helpers::error(
+				'feedzy_forbidden',
+				__( 'You do not have permission to do this.', 'feedzy-rss-feeds' ),
+				array( 'status' => 403 )
+			);
+		}
 
 		$feeds = array_filter(
 			array_map( 'esc_url_raw', (array) $input['feeds'] )
