@@ -1342,6 +1342,103 @@ class Test_Feedzy_Import extends WP_UnitTestCase {
 	}
 
 	/**
+	 * The import_status AJAX action does not activate an import for a user who cannot publish imports.
+	 */
+	public function test_1053_ajax_activation_requires_publish_capability(): void {
+		$import_id = $this->create_contributor_draft_import_1053();
+
+		$response = $this->do_feedzy_ajax(
+			array(
+				'_action' => 'import_status',
+				'id'      => $import_id,
+				'status'  => 'true',
+			)
+		);
+
+		$this->assertFalse( $response['success'] );
+		$this->assertSame( 'draft', get_post_status( $import_id ) );
+	}
+
+	/**
+	 * Saving the import form with Publish does not activate an import for a user who cannot publish imports.
+	 */
+	public function test_1053_form_activation_requires_publish_capability(): void {
+		$import_id = $this->create_contributor_draft_import_1053();
+
+		$_POST = array(
+			'feedzy_post_nonce'  => wp_create_nonce( 'feedzy_post_nonce' ),
+			'post_type'          => 'feedzy_imports',
+			'custom_post_status' => 'Publish',
+			'feedzy_meta_data'   => array(
+				'source'             => 'https://example.com/feed',
+				'import_post_type'   => 'post',
+				'import_post_status' => 'draft',
+			),
+		);
+		do_action( 'save_post_feedzy_imports', $import_id, get_post( $import_id ) );
+
+		$this->assertSame( 'draft', get_post_status( $import_id ) );
+	}
+
+	/**
+	 * The create-import ability does not create an active import for a user who cannot publish imports.
+	 */
+	public function test_1053_create_import_ability_requires_publish_capability(): void {
+		if ( ! function_exists( 'wp_get_ability' ) ) {
+			$this->markTestSkipped( 'The WordPress Abilities API is unavailable.' );
+		}
+		$this->log_in_feedzy_contributor_1053();
+
+		$result = wp_get_ability( 'feedzy/create-import' )->execute(
+			array(
+				'title'              => 'Active import',
+				'source'             => 'https://example.com/feed',
+				'import_post_status' => 'draft',
+			)
+		);
+
+		$this->assertSame( 'feedzy_forbidden', $result['error']['code'] ?? '', wp_json_encode( $result ) );
+		$this->assertSame( 0, (int) wp_count_posts( 'feedzy_imports' )->publish );
+	}
+
+	/**
+	 * Logs in a contributor allowed into Feedzy, whose import sources all count as valid.
+	 *
+	 * @return int The contributor's user ID.
+	 */
+	private function log_in_feedzy_contributor_1053(): int {
+		add_filter(
+			'feedzy_admin_menu_capability',
+			function () {
+				return 'edit_posts';
+			}
+		);
+		add_filter( 'feedzy_check_source_validity', '__return_empty_array' );
+		$owner_id = $this->factory->user->create( array( 'role' => 'contributor' ) );
+		wp_set_current_user( $owner_id );
+
+		return $owner_id;
+	}
+
+	/**
+	 * Creates a draft import with a source, owned by a contributor allowed into Feedzy.
+	 *
+	 * @return int The import post ID.
+	 */
+	private function create_contributor_draft_import_1053(): int {
+		$import_id = $this->factory->post->create(
+			array(
+				'post_type'   => 'feedzy_imports',
+				'post_status' => 'draft',
+				'post_author' => $this->log_in_feedzy_contributor_1053(),
+			)
+		);
+		update_post_meta( $import_id, 'source', 'https://example.com/feed' );
+
+		return $import_id;
+	}
+
+	/**
 	 * Running a refused import with wait reports the refusal.
 	 */
 	public function test_1053_run_import_ability_reports_refused_run(): void {

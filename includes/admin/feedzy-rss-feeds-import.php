@@ -793,7 +793,8 @@ class Feedzy_Rss_Feeds_Import {
 			// Added this to activate post if publish is clicked and sometimes it does not change status.
 			if (
 				$source_is_valid && isset( $_POST['custom_post_status'] ) &&
-				'Publish' === sanitize_text_field( $_POST['custom_post_status'] )
+				'Publish' === sanitize_text_field( $_POST['custom_post_status'] ) &&
+				feedzy_current_user_can_publish( 'feedzy_imports' )
 			) {
 				$activate = array(
 					'ID'          => $post_id,
@@ -1402,6 +1403,10 @@ class Feedzy_Rss_Feeds_Import {
 		$publish = 'draft';
 		// no activation till source is not valid.
 		if ( 'true' === $status ) {
+			if ( ! feedzy_current_user_can_publish( 'feedzy_imports' ) ) {
+				wp_send_json_error( array( 'msg' => __( 'You do not have permission to do this.', 'feedzy-rss-feeds' ) ), 403 );
+			}
+
 			$invalid_urls = apply_filters( 'feedzy_check_source_validity', get_post_meta( $id, 'source', true ), $id, true, false );
 			if ( ! empty( $invalid_urls ) ) {
 				$msg = apply_filters( 'feedzy_get_source_validity_error', '', get_post( $id ), '' );

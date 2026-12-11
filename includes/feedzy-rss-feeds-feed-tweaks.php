@@ -708,6 +708,17 @@ function feedzy_get_setup_wizard_post_id( string $option, string $post_type, str
 }
 
 /**
+ * Whether the current user may publish posts of a post type; publishing a Feedzy import or feed source activates it.
+ *
+ * @param string $post_type Post type name.
+ */
+function feedzy_current_user_can_publish( string $post_type ): bool {
+	$post_type_object = get_post_type_object( $post_type );
+
+	return null !== $post_type_object && current_user_can( $post_type_object->cap->publish_posts );
+}
+
+/**
  * Whether an import job author may create imported posts with this post type, status and author.
  *
  * @param int    $user_id     The import job author.

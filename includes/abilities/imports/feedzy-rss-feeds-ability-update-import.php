@@ -78,6 +78,13 @@ class Feedzy_Rss_Feeds_Ability_Update_Import extends Feedzy_Rss_Feeds_Ability {
 		}
 
 		if ( ! empty( $input['status'] ) && in_array( $input['status'], array( 'publish', 'draft' ), true ) ) {
+			if ( 'publish' === $input['status'] && ! feedzy_current_user_can_publish( 'feedzy_imports' ) ) {
+				return Feedzy_Rss_Feeds_Ability_Helpers::error(
+					'feedzy_forbidden',
+					__( 'You do not have permission to do this.', 'feedzy-rss-feeds' ),
+					array( 'status' => 403 )
+				);
+			}
 			$update_data['post_status'] = $input['status'];
 		}
 
