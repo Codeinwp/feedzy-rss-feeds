@@ -754,6 +754,14 @@ class Feedzy_Rss_Feeds_Import {
 				}
 			}
 
+			$import_target = array();
+			foreach ( array( 'import_post_type', 'import_post_status', 'import_post_author' ) as $key ) {
+				$import_target[ $key ] = (string) ( $data_meta[ $key ] ?? get_post_meta( $post_id, $key, true ) );
+			}
+			if ( ! feedzy_can_import_as( (int) $post->post_author, $import_target['import_post_type'], $import_target['import_post_status'], (int) $import_target['import_post_author'] ) ) {
+				unset( $data_meta['import_post_type'], $data_meta['import_post_status'], $data_meta['import_post_author'] );
+			}
+
 			foreach ( $data_meta as $key => $value ) {
 				$value = is_array( $value ) ? implode( ',', $value ) : implode( ',', (array) $value );
 				if ( 'source' === $key ) {
@@ -2004,6 +2012,26 @@ class Feedzy_Rss_Feeds_Import {
 		update_post_meta( $job->ID, 'last_run_id', $last_run );
 		delete_post_meta( $job->ID, 'import_errors' );
 		delete_post_meta( $job->ID, 'import_info' );
+
+		if ( ! feedzy_can_import_as( (int) $job->post_author, (string) $import_post_type, (string) $import_post_status, (int) $import_post_author ) ) {
+			Feedzy_Rss_Feeds_Log::error(
+				__( 'The import author is not allowed to create posts with this post type, post status or post author.', 'feedzy-rss-feeds' ),
+				array(
+					'job_id'             => $job->ID,
+					'import_post_type'   => $import_post_type,
+					'import_post_status' => $import_post_status,
+					'import_post_author' => $import_post_author,
+				)
+			);
+
+			$import_errors = Feedzy_Rss_Feeds_Log::get_instance()->get_error_messages_accumulator();
+			Feedzy_Rss_Feeds_Log::get_instance()->disable_error_messages_retention();
+
+			update_post_meta( $job->ID, 'import_errors', $import_errors );
+			update_post_meta( $job->ID, 'imported_items_count', 0 );
+
+			return 0;
+		}
 
 		// let's increase this time in case spinnerchief/wordai is being used.
 		if ( function_exists( 'set_time_limit' ) ) {

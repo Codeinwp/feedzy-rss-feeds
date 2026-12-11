@@ -50,6 +50,7 @@ class Test_Image_Import extends WP_UnitTestCase {
 				'post_title'  => 'No image import',
 				'post_type'   => 'feedzy_imports',
 				'post_status' => 'publish',
+				'post_author' => self::factory()->user->create( array( 'role' => 'administrator' ) ),
 			)
 		);
 		foreach ( array(

@@ -1043,6 +1043,38 @@ class Feedzy_Rss_Feeds_Ability_Helpers {
 	}
 
 	/**
+	 * Validate that the job author may create imported posts with the requested post type, status and author.
+	 *
+	 * @param  array<string, mixed> $input Caller-supplied fields; `id` names the job being updated.
+	 *
+	 * @return true|WP_Error
+	 */
+	public static function validate_import_target( array $input ) {
+		$job_id = isset( $input['id'] ) ? (int) $input['id'] : 0;
+		$target = array();
+		foreach ( array( 'import_post_type', 'import_post_status', 'import_post_author' ) as $key ) {
+			$target[ $key ] = (string) ( $input[ $key ] ?? ( $job_id ? get_post_meta( $job_id, $key, true ) : '' ) );
+		}
+
+		$author = '' !== $target['import_post_author'] ? get_user_by( is_numeric( $target['import_post_author'] ) ? 'ID' : 'login', $target['import_post_author'] ) : false;
+
+		if ( feedzy_can_import_as(
+			$job_id ? (int) get_post_field( 'post_author', $job_id ) : get_current_user_id(),
+			'' !== $target['import_post_type'] ? $target['import_post_type'] : 'post',
+			'' !== $target['import_post_status'] ? $target['import_post_status'] : 'publish',
+			$author ? $author->ID : 0
+		) ) {
+			return true;
+		}
+
+		return new WP_Error(
+			'feedzy_import_target_forbidden',
+			__( 'You are not allowed to import posts with this post type, post status or post author.', 'feedzy-rss-feeds' ),
+			array( 'status' => 403 )
+		);
+	}
+
+	/**
 	 * Build structured import-job status data from post metas.
 	 *
 	 * @param  WP_Post $post The job post.

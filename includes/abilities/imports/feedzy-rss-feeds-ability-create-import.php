@@ -58,7 +58,7 @@ class Feedzy_Rss_Feeds_Ability_Create_Import extends Feedzy_Rss_Feeds_Ability {
 			return Feedzy_Rss_Feeds_Ability_Helpers::from_wp_error( $limit );
 		}
 
-		foreach ( array( 'validate_edition', 'validate_author', 'validate_terms' ) as $check ) {
+		foreach ( array( 'validate_edition', 'validate_author', 'validate_terms', 'validate_import_target' ) as $check ) {
 			$valid = Feedzy_Rss_Feeds_Ability_Helpers::$check( (array) $input );
 			if ( is_wp_error( $valid ) ) {
 				return Feedzy_Rss_Feeds_Ability_Helpers::from_wp_error( $valid );
