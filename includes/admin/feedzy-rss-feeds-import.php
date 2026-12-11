@@ -1494,7 +1494,7 @@ class Feedzy_Rss_Feeds_Import {
 	private function run_now() {
 		check_ajax_referer( FEEDZY_BASEFILE, 'security' );
 
-		$job_id = filter_input( INPUT_POST, 'id', FILTER_SANITIZE_NUMBER_INT );
+		$job_id = filter_var( isset( $_POST['id'] ) ? wp_unslash( $_POST['id'] ) : '', FILTER_SANITIZE_NUMBER_INT );
 		$job    = $this->get_authorized_import( (int) $job_id );
 		if ( ! $job ) {
 			wp_send_json_error( array( 'msg' => __( 'You do not have permission to do this.', 'feedzy-rss-feeds' ) ), 403 );
@@ -1537,7 +1537,11 @@ class Feedzy_Rss_Feeds_Import {
 			}
 		}
 
-		$count = $this->run_job( $job, 100 );
+		try {
+			$count = $this->run_job( $job, 100 );
+		} catch ( \Throwable $e ) {
+			wp_send_json_error( array( 'msg' => $this->log_job_error( $job, $e ) ) );
+		}
 
 		$msg  = 0 < $count ? __( 'Successfully run!', 'feedzy-rss-feeds' ) : __( 'Nothing imported!', 'feedzy-rss-feeds' );
 		$msg .= ' (' . __( 'Refresh this page for the updated status', 'feedzy-rss-feeds' ) . ')';
@@ -1754,22 +1758,38 @@ class Feedzy_Rss_Feeds_Import {
 				}
 				do_action( 'feedzy_run_cron_extra', $job );
 			} catch ( \Throwable $e ) {
-				if ( defined( 'WP_DEBUG' ) && WP_DEBUG ) {
+				if ( defined( 'WP_DEBUG' ) && WP_DEBUG && function_exists( 'error_log' ) ) {
 					error_log( '[Feedzy Run Cron][Post title: ' . ( ! empty( $job->post_title ) ? $job->post_title : '' ) . '] Error: ' . $e->getMessage() );
 				}
 
-				Feedzy_Rss_Feeds_Log::error(
-					// translators: %1$s is the import job title, %2$s is the error message.
-					sprintf( __( 'Error when running "%1$s": %2$s', 'feedzy-rss-feeds' ), $job->post_title, $e->getMessage() ),
-					array(
-						'job_id'       => $job->ID,
-						'import_id'    => $job->ID,
-						'import_title' => $job->post_title,
-						'error'        => $e->getMessage(),
-					)
-				);
+				$this->log_job_error( $job, $e );
 			}
 		}
+	}
+
+	/**
+	 * Log an error thrown while running an import job.
+	 *
+	 * @param \WP_Post   $job The import job.
+	 * @param \Throwable $e   The thrown error.
+	 *
+	 * @return string The logged message.
+	 */
+	private function log_job_error( WP_Post $job, Throwable $e ): string {
+		// translators: %1$s is the import job title, %2$s is the error message.
+		$message = sprintf( __( 'Error when running "%1$s": %2$s', 'feedzy-rss-feeds' ), $job->post_title, $e->getMessage() );
+
+		Feedzy_Rss_Feeds_Log::error(
+			$message,
+			array(
+				'job_id'       => $job->ID,
+				'import_id'    => $job->ID,
+				'import_title' => $job->post_title,
+				'error'        => $e->getMessage(),
+			)
+		);
+
+		return $message;
 	}
 
 	/**
@@ -1986,7 +2006,9 @@ class Feedzy_Rss_Feeds_Import {
 		delete_post_meta( $job->ID, 'import_info' );
 
 		// let's increase this time in case spinnerchief/wordai is being used.
-		set_time_limit( apply_filters( 'feedzy_max_execution_time', 500 ) );
+		if ( function_exists( 'set_time_limit' ) ) {
+			set_time_limit( apply_filters( 'feedzy_max_execution_time', 500 ) );
+		}
 
 		$count               = 0;
 		$index               = 0;
@@ -2116,7 +2138,11 @@ class Feedzy_Rss_Feeds_Import {
 				}
 				$is_duplicate_post = $this->is_duplicate_post( $import_post_type, 'feedzy_' . $mark_duplicate_key, $duplicate_tag_value );
 				if ( ! empty( $is_duplicate_post ) ) {
-					foreach ( $is_duplicate_post as $p ) {
+					// Runs from cron too, so authorize against the job owner rather than the current user.
+					$deletable_posts = $this->get_deletable_posts( $is_duplicate_post, (int) $job->post_author );
+					// A copy the owner cannot delete stays, so importing the item again would duplicate it.
+					$is_duplicate = count( $deletable_posts ) < count( $is_duplicate_post );
+					foreach ( $deletable_posts as $p ) {
 						$found_duplicates[ $item_hash ]  = get_post_meta( $p, 'feedzy_' . $mark_duplicate_key, true );
 						$duplicates[ $item['item_url'] ] = $item['item_title'];
 						wp_delete_post( $p, true );
@@ -3094,12 +3120,17 @@ class Feedzy_Rss_Feeds_Import {
 	 * @return string
 	 */
 	private function get_file_type_by_url( $url ) {
-		$response = array();
-		if ( function_exists( 'vip_safe_wp_remote_get' ) ) {
-			$response = vip_safe_wp_remote_get( $url );
-		} else {
-			// phpcs:ignore WordPressVIPMinimum.Functions.RestrictedFunctions.wp_remote_get_wp_remote_get
-			$response = wp_remote_get( $url );
+		$admin = Feedzy_Rss_Feeds::instance()->get_admin();
+		$admin->add_url_guards();
+		try {
+			if ( function_exists( 'vip_safe_wp_remote_get' ) ) {
+				$response = vip_safe_wp_remote_get( $url );
+			} else {
+				// phpcs:ignore WordPressVIPMinimum.Functions.RestrictedFunctions.wp_remote_get_wp_remote_get
+				$response = wp_remote_get( $url );
+			}
+		} finally {
+			$admin->remove_url_guards();
 		}
 
 		// wp_remote_retrieve_header can return an array if there are multiple headers with the same name.
@@ -3467,7 +3498,13 @@ class Feedzy_Rss_Feeds_Import {
 
 				$file_array     = array();
 				$img_source_url = trim( $img_source_url, chr( 0xC2 ) . chr( 0xA0 ) );
-				$local_file     = download_url( $img_source_url );
+				$admin          = Feedzy_Rss_Feeds::instance()->get_admin();
+				$admin->add_url_guards();
+				try {
+					$local_file = download_url( $img_source_url );
+				} finally {
+					$admin->remove_url_guards();
+				}
 				if ( is_wp_error( $local_file ) ) {
 					Feedzy_Rss_Feeds_Log::error(
 						// translators: %s is the image source URL.
@@ -4224,13 +4261,25 @@ class Feedzy_Rss_Feeds_Import {
 					'meta_key'       => 'feedzy_job', // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_key
 					'meta_value'     => $id, // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_value
 					'meta_compare'   => '=',
-					'posts_per_page' => 999, // phpcs:ignore WordPress.WP.PostsPerPage.posts_per_page_posts_per_page
+					'posts_per_page' => -1,
 				)
 			);
-			if ( ! empty( $imported_post ) ) {
-				foreach ( $imported_post as $post_id ) {
-					wp_delete_post( $post_id, true );
-				}
+			// Keeping some posts while resetting the job's tracking would import them again, so purge all or nothing.
+			$kept_count = count( $imported_post ) - count( $this->get_deletable_posts( $imported_post, get_current_user_id() ) );
+			if ( $kept_count > 0 ) {
+				wp_send_json_error(
+					array(
+						'msg' => sprintf(
+							/* translators: %d: number of imported posts the current user cannot delete */
+							_n( '%d imported post cannot be deleted with your account, so nothing was purged.', '%d imported posts cannot be deleted with your account, so nothing was purged.', $kept_count, 'feedzy-rss-feeds' ),
+							$kept_count
+						),
+					),
+					403
+				);
+			}
+			foreach ( $imported_post as $post_id ) {
+				wp_delete_post( $post_id, true );
 			}
 			delete_post_meta( $id, 'import_errors' );
 			delete_post_meta( $id, 'import_info' );
@@ -4348,6 +4397,23 @@ class Feedzy_Rss_Feeds_Import {
 		} finally {
 			remove_filter( 'wp_kses_allowed_html', array( $this, 'allow_iframe_tag' ), 10 );
 		}
+	}
+
+	/**
+	 * Keep only the posts a user may delete.
+	 *
+	 * @param int[] $post_ids Post IDs.
+	 * @param int   $user_id  User ID.
+	 *
+	 * @return int[]
+	 */
+	private function get_deletable_posts( array $post_ids, int $user_id ): array {
+		return array_filter(
+			$post_ids,
+			function ( int $post_id ) use ( $user_id ): bool {
+				return user_can( $user_id, 'delete_post', $post_id );
+			}
+		);
 	}
 
 	/**
@@ -4515,6 +4581,16 @@ class Feedzy_Rss_Feeds_Import {
 		$feedzy_job = get_post( $feedzy_job_id );
 
 		if ( $feedzy_job ) {
+			$post_type_object = get_post_type_object( $feedzy_job->post_type );
+			if (
+				'feedzy_imports' !== $feedzy_job->post_type ||
+				null === $post_type_object ||
+				! current_user_can( 'edit_post', $feedzy_job_id ) ||
+				! current_user_can( $post_type_object->cap->create_posts )
+			) {
+				wp_die( esc_html__( 'You do not have permission to do this.', 'feedzy-rss-feeds' ), '', array( 'response' => 403 ) );
+			}
+
 			$current_user    = wp_get_current_user();
 			$new_post_author = $current_user->ID;
 
@@ -4672,6 +4748,11 @@ class Feedzy_Rss_Feeds_Import {
 	private function wizard_import_feed() {
 		check_ajax_referer( FEEDZY_BASEFILE, 'security' );
 
+		// Same capability as the Setup Wizard screen: this step reads and writes the site-wide wizard state.
+		if ( ! current_user_can( 'manage_options' ) ) {
+			wp_send_json_error( array( 'msg' => __( 'You do not have permission to do this.', 'feedzy-rss-feeds' ) ), 403 );
+		}
+
 		$post_type                = ! empty( $_POST['post_type'] ) ? sanitize_text_field( wp_unslash( $_POST['post_type'] ) ) : '';
 		$post_status              = ! empty( $_POST['post_status'] ) ? sanitize_text_field( wp_unslash( $_POST['post_status'] ) ) : '';
 		$fallback_image           = ! empty( $_POST['fallback_image'] ) ? sanitize_text_field( wp_unslash( $_POST['fallback_image'] ) ) : '';
@@ -4681,7 +4762,8 @@ class Feedzy_Rss_Feeds_Import {
 		$wizard_data['post_type'] = $post_type;
 
 		$post_title = __( 'Setup Wizard', 'feedzy-rss-feeds' );
-		$job_id     = post_exists( $post_title, '', '', 'feedzy_imports' );
+		$job_id     = feedzy_get_setup_wizard_post_id( 'feedzy_wizard_job_id', 'feedzy_imports', $post_title );
+		feedzy_require_edit_post( $job_id, 'feedzy_imports' );
 
 		$response = array(
 			'status' => 0,
@@ -4704,6 +4786,9 @@ class Feedzy_Rss_Feeds_Import {
 					'post_status' => 'draft',
 				)
 			);
+			if ( $job_id ) {
+				update_option( 'feedzy_wizard_job_id', $job_id, false );
+			}
 			Feedzy_Rss_Feeds_Usage::get_instance()->track_import_creation();
 		}
 

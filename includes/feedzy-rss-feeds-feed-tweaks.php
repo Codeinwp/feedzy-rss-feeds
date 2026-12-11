@@ -668,6 +668,46 @@ function feedzy_current_user_can() {
 }
 
 /**
+ * End the AJAX request with a 403 unless the current user can edit the post,
+ * or create one of the given type when there is no existing post.
+ *
+ * @param int    $post_id   Post ID, or 0 when a new post would be inserted.
+ * @param string $post_type Post type of the post to insert.
+ */
+function feedzy_require_edit_post( int $post_id, string $post_type ): void {
+	if ( $post_id ) {
+		$allowed = current_user_can( 'edit_post', $post_id );
+	} else {
+		$post_type_object = get_post_type_object( $post_type );
+		$allowed          = null !== $post_type_object && current_user_can( $post_type_object->cap->create_posts );
+	}
+
+	if ( ! $allowed ) {
+		wp_send_json_error( array( 'msg' => __( 'You do not have permission to do this.', 'feedzy-rss-feeds' ) ), 403 );
+	}
+}
+
+/**
+ * Get the ID of a post the setup wizard created earlier.
+ *
+ * Read from the option written at creation, so a post that only shares the wizard's title is never targeted.
+ * Once the post is renamed or published it belongs to the user, and the wizard creates a new one instead.
+ *
+ * @param string $option     Option holding the post ID.
+ * @param string $post_type  Expected post type.
+ * @param string $post_title Title the wizard gave the post.
+ * @return int Post ID, or 0 when the stored post is missing or no longer the wizard's untouched draft.
+ */
+function feedzy_get_setup_wizard_post_id( string $option, string $post_type, string $post_title ): int {
+	$post = get_post( absint( get_option( $option, 0 ) ) );
+	if ( ! $post || $post_type !== $post->post_type || 'draft' !== $post->post_status || $post_title !== $post->post_title ) {
+		return 0;
+	}
+
+	return $post->ID;
+}
+
+/**
  * Show import tour.
  *
  * @return bool

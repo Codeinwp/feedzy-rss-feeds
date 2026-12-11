@@ -275,7 +275,7 @@ if ( FEEDZY_LOCAL_DEBUG ) {
 	 * @deprecated 5.1.0 Use Feedzy_Rss_Feeds_Log instead.
 	 */
 	function feedzy_themeisle_log_event( $name, $msg, $type, $file, $line ) {
-		if ( FEEDZY_NAME === $name ) {
+		if ( FEEDZY_NAME === $name && function_exists( 'error_log' ) ) {
 			error_log( sprintf( '%s (%s:%d): %s', $type, $file, $line, $msg ) );
 		}
 	}
