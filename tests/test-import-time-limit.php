@@ -45,7 +45,7 @@ class Test_Import_Time_Limit extends \PHPUnit\Framework\TestCase {
 				'post_type'   => 'feedzy_imports',
 				'post_status' => 'publish',
 				'post_title'  => 'Execution time import',
-				'post_author' => get_current_user_id(),
+				'post_author' => 1,
 			)
 		);
 		$this->assertGreaterThan( 0, $import_id );

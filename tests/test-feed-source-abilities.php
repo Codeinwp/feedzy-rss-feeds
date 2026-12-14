@@ -64,6 +64,21 @@ class Test_Feed_Source_Abilities extends WP_UnitTestCase {
 		return $id;
 	}
 
+	/**
+	 * Issue feedzy-rss-feeds-pro#1053: a user who may edit feed sources but not publish them cannot create an active one.
+	 */
+	public function test_create_requires_publish_capability_1053(): void {
+		$editor = self::factory()->user->create_and_get( array( 'role' => 'editor' ) );
+		$editor->add_cap( 'edit_feedzy_categories' );
+		wp_set_current_user( $editor->ID );
+		$before = get_posts( array( 'post_type' => 'feedzy_categories', 'post_status' => 'any', 'fields' => 'ids' ) );
+
+		$result = wp_get_ability( 'feedzy/create-feed-source' )->execute( array( 'title' => 'Active feeds', 'feeds' => array( $this->feeds[0] ) ) );
+
+		$this->assertSame( 'feedzy_forbidden', $result['error']['code'] ?? '', wp_json_encode( $result ) );
+		$this->assertSame( $before, get_posts( array( 'post_type' => 'feedzy_categories', 'post_status' => 'any', 'fields' => 'ids' ) ) );
+	}
+
 	public function test_create_preserves_multiple_feeds(): void {
 		$data = $this->execute_ability( 'create-feed-source', array( 'title' => 'Multiple feeds', 'feeds' => $this->feeds ) );
 		$this->assertSame( $this->feeds, $data['feeds'] );

@@ -110,11 +110,13 @@ class Feedzy_Rss_Feeds_Ability_Run_Import extends Feedzy_Rss_Feeds_Ability {
 		}
 		$import_class->run_cron( $max, $post_id );
 
-		$errors = array();
 		if ( class_exists( 'Feedzy_Rss_Feeds_Log' ) ) {
-			$errors = Feedzy_Rss_Feeds_Log::get_instance()->get_error_messages_accumulator();
 			Feedzy_Rss_Feeds_Log::get_instance()->disable_error_messages_retention();
 		}
+
+		// The run stores its errors on the job and clears the shared collector before it returns.
+		$errors = get_post_meta( $post_id, 'import_errors', true );
+		$errors = is_array( $errors ) ? $errors : array();
 
 		// Read post-run status to determine how many items were imported.
 		$items_count = (int) get_post_meta( $post_id, 'imported_items_count', true );
