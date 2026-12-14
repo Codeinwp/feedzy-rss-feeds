@@ -1105,7 +1105,8 @@ class Feedzy_Rss_Feeds_Import {
 			$msg .= '</ol></div>';
 		}
 
-		$errors = $this->get_import_errors( $post_id );
+		$errors     = $this->get_import_errors( $post_id );
+		$run_status = $this->get_run_status( '' !== $errors, ! empty( $import_info ) );
 		// popup for errors found.
 		if ( ! empty( $errors ) ) {
 			$msg .= '<div class="feedzy-errors-found-' . $post_id . ' feedzy-errors-dialog" title="' . __( 'Errors', 'feedzy-rss-feeds' ) . '" data-id="' . $post_id . '" data-can-manage="' . ( current_user_can( 'edit_post', $post_id ) ? '1' : '0' ) . '">' . $errors . '</div>';
@@ -1163,12 +1164,11 @@ class Feedzy_Rss_Feeds_Import {
 			__( 'Items that were imported across all runs', 'feedzy-rss-feeds' ),
 			$status['cumulative'],
 			// fifth cell.
-			// A run can stop with errors before it stores import_info.
-			! empty( $errors ) ? 'feedzy-has-popup import-error' : ( empty( $import_info ) ? '' : 'import-success' ),
-			! empty( $errors ) ? 0 : ( empty( $import_info ) ? '-1' : 1 ),
+			$run_status['classes'],
+			$run_status['value'],
 			$post_id,
 			__( 'View the errors', 'feedzy-rss-feeds' ),
-			! empty( $errors ) ? '<i class="dashicons dashicons-warning"></i>' : ( empty( $import_info ) ? '-' : '<i class="dashicons dashicons-yes-alt"></i>' ),
+			$run_status['icon'],
 			// second row.
 			__( 'Found', 'feedzy-rss-feeds' ),
 			__( 'Duplicates', 'feedzy-rss-feeds' ),
@@ -1178,6 +1178,39 @@ class Feedzy_Rss_Feeds_Import {
 		);
 
 		return $msg;
+	}
+
+	/**
+	 * The Status cell of an import's last run on the Imports list.
+	 *
+	 * @param bool $has_errors Whether the import has stored errors.
+	 * @param bool $has_info   Whether the last run stored its import_info.
+	 *
+	 * @return array{classes: ''|'feedzy-has-popup import-error'|'import-success', value: -1|0|1, icon: '-'|'<i class="dashicons dashicons-warning"></i>'|'<i class="dashicons dashicons-yes-alt"></i>'}
+	 */
+	private function get_run_status( bool $has_errors, bool $has_info ): array {
+		// A run can stop with errors before it stores import_info.
+		if ( $has_errors ) {
+			return array(
+				'classes' => 'feedzy-has-popup import-error',
+				'value'   => 0,
+				'icon'    => '<i class="dashicons dashicons-warning"></i>',
+			);
+		}
+
+		if ( $has_info ) {
+			return array(
+				'classes' => 'import-success',
+				'value'   => 1,
+				'icon'    => '<i class="dashicons dashicons-yes-alt"></i>',
+			);
+		}
+
+		return array(
+			'classes' => '',
+			'value'   => -1,
+			'icon'    => '-',
+		);
 	}
 
 	/**
@@ -4919,7 +4952,8 @@ class Feedzy_Rss_Feeds_Import {
 		delete_post_meta( $id, 'import_errors' );
 		wp_send_json(
 			array(
-				'status' => 1,
+				'status'     => 1,
+				'run_status' => $this->get_run_status( '' !== $this->get_import_errors( $id ), ! empty( get_post_meta( $id, 'import_info', true ) ) ),
 			)
 		);
 	}

@@ -743,6 +743,66 @@ class Test_Feedzy_Import extends WP_UnitTestCase {
 	}
 
 	/**
+	 * Stored import info of a run, and the Status cell expected once its errors are cleared.
+	 *
+	 * @return array<string, array{0: array<string, array<string, string>>, 1: array{classes: string, value: int, icon: string}}>
+	 */
+	public function cleared_run_statuses(): array {
+		return array(
+			'run stopped before import' => array(
+				array(),
+				array(
+					'classes' => '',
+					'value'   => -1,
+					'icon'    => '-',
+				),
+			),
+			'run that processed items'  => array(
+				array(
+					'total'      => array(),
+					'duplicates' => array(),
+				),
+				array(
+					'classes' => 'import-success',
+					'value'   => 1,
+					'icon'    => '<i class="dashicons dashicons-yes-alt"></i>',
+				),
+			),
+		);
+	}
+
+	/**
+	 * Clearing the error logs returns the Status cell the Imports list renders after the clear.
+	 *
+	 * @dataProvider cleared_run_statuses
+	 *
+	 * @param array<string, array<string, string>>          $import_info Stored import info of the last run.
+	 * @param array{classes: string, value: int, icon: string} $expected    Status cell after the clear.
+	 */
+	public function test_clear_error_logs_returns_the_cleared_run_status( array $import_info, array $expected ): void {
+		$owner_id  = $this->factory->user->create( array( 'role' => 'author' ) );
+		$import_id = $this->create_import( $owner_id );
+		update_post_meta( $import_id, 'import_errors', array( 'Some error' ) );
+		if ( $import_info ) {
+			update_post_meta( $import_id, 'import_info', $import_info );
+		}
+
+		wp_set_current_user( $owner_id );
+		$response = $this->do_feedzy_ajax(
+			array(
+				'_action' => 'clear_error_logs',
+				'id'      => $import_id,
+			)
+		);
+
+		$this->assertSame( $expected, $response['run_status'] );
+		$this->assertStringContainsString(
+			sprintf( '<td class="feedzy-error-status %s" data-value="%d"><a class="feedzy-popup-details feedzy-dialog-open" data-dialog="feedzy-errors-found-%d" title="View the errors">%s</a></td>', $expected['classes'], $expected['value'], $import_id, $expected['icon'] ),
+			$this->render_last_run_column( $import_id )
+		);
+	}
+
+	/**
 	 * An Author cannot clone another user's import.
 	 */
 	public function test_clone_import_denies_non_owner_author() {
@@ -1113,15 +1173,7 @@ class Test_Feedzy_Import extends WP_UnitTestCase {
 		$import_id = $this->create_target_import_1053( $this->factory->user->create( array( 'role' => 'author' ) ), 'page', 0 );
 		$this->run_fixture_import( $import_id );
 
-		$original_post   = $GLOBALS['post'] ?? null;
-		$GLOBALS['post'] = get_post( $import_id );
-		ob_start();
-		try {
-			( new Feedzy_Rss_Feeds_Import( 'feedzy-rss-feeds', '1.2.0' ) )->manage_feedzy_import_columns( 'feedzy-last_run', $import_id );
-		} finally {
-			$html            = (string) ob_get_clean();
-			$GLOBALS['post'] = $original_post;
-		}
+		$html = $this->render_last_run_column( $import_id );
 
 		$this->assertStringContainsString( '<td class="feedzy-error-status feedzy-has-popup import-error" data-value="0">', $html );
 		$this->assertStringContainsString( 'feedzy-errors-found-' . $import_id . ' feedzy-errors-dialog', $html );
@@ -1582,6 +1634,26 @@ class Test_Feedzy_Import extends WP_UnitTestCase {
 		remove_filter( 'pre_http_request', $mock_feed, 10 );
 
 		return $count;
+	}
+
+	/**
+	 * Renders the Imports list "Last Run" column of an import.
+	 *
+	 * @param int $import_id The import post ID.
+	 * @return string The column HTML.
+	 */
+	private function render_last_run_column( int $import_id ): string {
+		$original_post   = $GLOBALS['post'] ?? null;
+		$GLOBALS['post'] = get_post( $import_id );
+		ob_start();
+		try {
+			( new Feedzy_Rss_Feeds_Import( 'feedzy-rss-feeds', '1.2.0' ) )->manage_feedzy_import_columns( 'feedzy-last_run', $import_id );
+		} finally {
+			$html            = (string) ob_get_clean();
+			$GLOBALS['post'] = $original_post;
+		}
+
+		return $html;
 	}
 
 	/**

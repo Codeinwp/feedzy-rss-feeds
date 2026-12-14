@@ -1166,7 +1166,7 @@
 							action: 'feedzy',
 							_action: 'clear_error_logs',
 						})
-							.done(function () {
+							.done(function (response) {
 								resetClearButton();
 
 								dialogBox
@@ -1175,6 +1175,22 @@
 										'<div class="notice notice-success fz-notice"><p>' +
 											feedzy.i10n.removeErrorLogsMsg +
 											'</p></div>'
+									);
+
+								$(
+									'.feedzy-error-status a[data-dialog="feedzy-errors-found-' +
+										dialogBox.attr('data-id') +
+										'"]'
+								)
+									.html(response.run_status.icon)
+									.closest('td')
+									.removeClass(
+										'feedzy-has-popup import-error import-success'
+									)
+									.addClass(response.run_status.classes)
+									.attr(
+										'data-value',
+										response.run_status.value
 									);
 							})
 							.fail(function (jqXHR) {
