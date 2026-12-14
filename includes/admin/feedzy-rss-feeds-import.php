@@ -1163,11 +1163,12 @@ class Feedzy_Rss_Feeds_Import {
 			__( 'Items that were imported across all runs', 'feedzy-rss-feeds' ),
 			$status['cumulative'],
 			// fifth cell.
-			empty( $import_info ) ? '' : ( ! empty( $errors ) ? 'feedzy-has-popup import-error' : 'import-success' ),
-			empty( $import_info ) ? '-1' : ( ! empty( $errors ) ? 0 : 1 ),
+			// A run can stop with errors before it stores import_info.
+			! empty( $errors ) ? 'feedzy-has-popup import-error' : ( empty( $import_info ) ? '' : 'import-success' ),
+			! empty( $errors ) ? 0 : ( empty( $import_info ) ? '-1' : 1 ),
 			$post_id,
 			__( 'View the errors', 'feedzy-rss-feeds' ),
-			empty( $import_info ) ? '-' : ( ! empty( $errors ) ? '<i class="dashicons dashicons-warning"></i>' : '<i class="dashicons dashicons-yes-alt"></i>' ),
+			! empty( $errors ) ? '<i class="dashicons dashicons-warning"></i>' : ( empty( $import_info ) ? '-' : '<i class="dashicons dashicons-yes-alt"></i>' ),
 			// second row.
 			__( 'Found', 'feedzy-rss-feeds' ),
 			__( 'Duplicates', 'feedzy-rss-feeds' ),
@@ -2059,7 +2060,6 @@ class Feedzy_Rss_Feeds_Import {
 		$import_info = array();
 		$results     = $this->get_job_feed( $options, $import_content, true );
 		if ( is_wp_error( $results ) ) {
-			// BUG: If $results is error, the import run details will not show the results even if the errors are set.
 			Feedzy_Rss_Feeds_Log::error(
 				sprintf(
 					// translators: %s is the error message.

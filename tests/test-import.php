@@ -1107,6 +1107,27 @@ class Test_Feedzy_Import extends WP_UnitTestCase {
 	}
 
 	/**
+	 * The Imports list shows the errors of a run that stopped before processing any item.
+	 */
+	public function test_run_stopped_before_import_shows_error_status(): void {
+		$import_id = $this->create_target_import_1053( $this->factory->user->create( array( 'role' => 'author' ) ), 'page', 0 );
+		$this->run_fixture_import( $import_id );
+
+		$original_post   = $GLOBALS['post'] ?? null;
+		$GLOBALS['post'] = get_post( $import_id );
+		ob_start();
+		try {
+			( new Feedzy_Rss_Feeds_Import( 'feedzy-rss-feeds', '1.2.0' ) )->manage_feedzy_import_columns( 'feedzy-last_run', $import_id );
+		} finally {
+			$html            = (string) ob_get_clean();
+			$GLOBALS['post'] = $original_post;
+		}
+
+		$this->assertStringContainsString( '<td class="feedzy-error-status feedzy-has-popup import-error" data-value="0">', $html );
+		$this->assertStringContainsString( 'feedzy-errors-found-' . $import_id . ' feedzy-errors-dialog', $html );
+	}
+
+	/**
 	 * An import cannot attribute posts to another user unless its author may edit others' posts.
 	 */
 	public function test_1053_run_skips_other_post_author_without_edit_others_posts(): void {
