@@ -1,3 +1,12 @@
+##### [Version 5.2.19](https://github.com/Codeinwp/feedzy-rss-feeds/compare/v5.2.18...v5.2.19) (2026-12-14)
+
+- Fixed feed groups losing multiple feed URLs after creation
+- Fixed pages hanging when feeds respond slowly or not at all
+- Fixed manual imports failing when hosts disable time-limit changes
+- Fixed issue when updating an existing feed source returns feedzy_forbidden with status 403 for an administrator
+- Enhanced security
+- Updated dependencies
+
 ##### [Version 5.2.18](https://github.com/Codeinwp/feedzy-rss-feeds/compare/v5.2.17...v5.2.18) (2026-11-25)
 
 - Enhanced security
