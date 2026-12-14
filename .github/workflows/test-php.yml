@@ -72,3 +72,12 @@ jobs:
           composer install --prefer-dist --no-progress  --no-dev
       - name: Run phpunit
         run: phpunit
+      - name: Setup PHP 8 for host-disabled functions
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: "8.1"
+          extensions: simplexml, mysql
+          tools: phpunit-polyfills
+      # Separate run: WP_UnitTestCase::set_up() calls set_time_limit().
+      - name: Run phpunit with host-disabled functions
+        run: php -d disable_functions=set_time_limit,error_log,readfile "$(command -v phpunit)" --filter 'Test_Import_Time_Limit|Test_Disabled_Native_Functions'

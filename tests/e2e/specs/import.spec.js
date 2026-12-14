@@ -16,6 +16,8 @@ import {
 	getPostsByFeedzy,
 	setFeedOrder,
 	getOrderFeedUrl,
+	createSampleImport,
+	runImportByName,
 } from '../utils';
 
 test.describe('Feed Import', () => {
@@ -506,9 +508,13 @@ test.describe('Feed Import', () => {
 			.first()
 			.locator('a.row-title')
 			.click({ force: true });
+		// The editor shows "Remove" only when a featured image is set.
 		await expect(
-			page.locator('.editor-post-featured-image img')
-		).toBeVisible(); // Featured image is added.
+			page
+				.getByRole('group')
+				.filter({ hasText: 'Featured Image' })
+				.getByRole('button', { name: 'Remove', exact: true })
+		).toBeVisible();
 	});
 
 	test('importing feed with chained actions', async ({
@@ -937,5 +943,66 @@ test.describe('Feed Import', () => {
 			await saveImport(page);
 			await expectSavedTerms(page, [TERM]);
 		});
+	});
+
+	test('clearing the errors of a refused run resets its status', async ({
+		page,
+		requestUtils,
+	}) => {
+		const suffix = Date.now();
+		const author = await requestUtils.createUser({
+			username: `feedzy_author_${suffix}`,
+			email: `feedzy_author_${suffix}@example.com`,
+			password: 'password',
+			roles: ['author'],
+		});
+
+		try {
+			const importName = `Refused run: ${suffix}`;
+			await createSampleImport(page, FEED_URL, importName);
+			const [job] = await requestUtils.rest({
+				path: '/wp/v2/feedzy_imports',
+				params: { search: importName },
+			});
+
+			// The import keeps the admin as imported-post author, which an Author may not use.
+			await requestUtils.rest({
+				method: 'POST',
+				path: '/feedzy-e2e/v1/import-owner',
+				data: { id: job.id, author: author.id },
+			});
+
+			await runImportByName(page, importName, { expectSuccess: false });
+			await page.reload();
+
+			const statusCell = page.locator(
+				`td.feedzy-error-status:has(a[data-dialog="feedzy-errors-found-${job.id}"])`
+			);
+			await expect(statusCell).toHaveClass(/import-error/);
+			await expect(statusCell).toHaveAttribute('data-value', '0');
+
+			await statusCell.locator('a').click();
+			await expect(
+				page.getByText('You do not have permission to do this.')
+			).toBeVisible();
+			await page.getByRole('button', { name: 'Clear Log' }).click();
+			await expect(
+				page.getByText('Removed all error logs.')
+			).toBeVisible();
+
+			await expect(statusCell).not.toHaveClass(/import-error/);
+			await expect(statusCell).toHaveAttribute('data-value', '-1');
+			await expect(statusCell.locator('a')).toHaveText('-');
+
+			// A fresh render shows the same status.
+			await page.reload();
+			await expect(statusCell).toHaveAttribute('data-value', '-1');
+		} finally {
+			await requestUtils.rest({
+				method: 'DELETE',
+				path: `/wp/v2/users/${author.id}`,
+				params: { force: true, reassign: 1 },
+			});
+		}
 	});
 });

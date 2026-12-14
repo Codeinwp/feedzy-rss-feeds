@@ -333,7 +333,7 @@ class Feedzy_Rss_Feeds_Log {
 			$instance = self::get_instance();
 			$instance->add_log_record( $level, $message, $context );
 		} catch ( Throwable $e ) {
-			if ( defined( 'WP_DEBUG' ) && WP_DEBUG ) {
+			if ( defined( 'WP_DEBUG' ) && WP_DEBUG && function_exists( 'error_log' ) ) {
 				error_log( sprintf( 'Feedzy_Rss_Feeds_Log error: %s', $e->getMessage() ) );
 			}
 		}
@@ -395,7 +395,7 @@ class Feedzy_Rss_Feeds_Log {
 	 * @return void
 	 */
 	public function append_log_to_file( $log_entry ) {
-		if ( ! $this->filesystem ) {
+		if ( ! $this->filesystem || ! function_exists( 'error_log' ) ) {
 			return;
 		}
 
@@ -755,6 +755,10 @@ class Feedzy_Rss_Feeds_Log {
 
 		if ( ! $this->log_file_exists() || ! $this->is_log_readable() ) {
 			return new WP_Error( 'no_logs', '', array( 'status' => 404 ) );
+		}
+
+		if ( ! function_exists( 'readfile' ) ) {
+			return new WP_Error( 'readfile_unavailable', '', array( 'status' => 500 ) );
 		}
 
 		header( 'Content-Description: File Transfer' );

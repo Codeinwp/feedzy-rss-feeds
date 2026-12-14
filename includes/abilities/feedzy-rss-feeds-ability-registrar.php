@@ -80,6 +80,8 @@ class Feedzy_Rss_Feeds_Ability_Registrar {
 				array(
 					'label'         => $class::get_ability_label(),
 					'description'   => $class::get_ability_description(),
+					// WP 7.2+ checks the category before it builds the ability class.
+					'category'      => self::CATEGORY_SLUG,
 					'ability_class' => $class,
 				)
 			);

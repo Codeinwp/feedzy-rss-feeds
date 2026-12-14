@@ -1,13 +1,17 @@
 // jshint ignore: start
 
-export const unescapeHTML = value => {
-	const htmlNode = document.createElement( 'div' );
-	htmlNode.innerHTML = value;
-	if( htmlNode.innerText !== undefined ) {
-		return htmlNode.innerText;
-	}
-	return htmlNode.textContent;
-};
+/**
+ * Decode feed markup and entities to plain text.
+ *
+ * Parsed with DOMParser because its document is inert: markup assigned to an
+ * element of the editor document would load images and run their handlers.
+ *
+ * @param {string|null|undefined} value Feed text that may contain markup or entities.
+ * @return {string} The decoded text content.
+ */
+export const unescapeHTML = (value) =>
+	new DOMParser().parseFromString(value ?? '', 'text/html').documentElement
+		.textContent;
 
 export const filterData = ( arr, sortType, allowedKeywords, bannedKeywords, maxSize, offset, includeOn, excludeOn, fromDateTime, toDateTime ) => {
 	includeOn = 'author' === includeOn ? 'creator' : includeOn;

@@ -57,6 +57,39 @@ class Feedzy_Rss_Feeds_Admin extends Feedzy_Rss_Feeds_Admin_Abstract {
 	private $pinned_resolve = array();
 
 	/**
+	 * Socket the request being sent may use if Requests picks the Fsockopen transport:
+	 * "tcp://ip:port" for a pinned HTTP request, '' to keep the socket Requests built, null to refuse it.
+	 *
+	 * @access   private
+	 * @var      string|null $fsockopen_socket
+	 */
+	private $fsockopen_socket = null;
+
+	/**
+	 * Whether a feed is being fetched, between pre_http_setup() and post_http_teardown().
+	 *
+	 * @access   private
+	 * @var      bool $fetching_feed
+	 */
+	private $fetching_feed = false;
+
+	/**
+	 * Unix time by which a page-view feed fetch must finish; 0 for imports, which have no budget.
+	 *
+	 * @access   private
+	 * @var      float $fetch_deadline
+	 */
+	private $fetch_deadline = 0.0;
+
+	/**
+	 * When the current page-view feed fetch started, as a Unix timestamp.
+	 *
+	 * @access   private
+	 * @var      float $fetch_started
+	 */
+	private $fetch_started = 0.0;
+
+	/**
 	 * Initialize the class and set its properties.
 	 *
 	 * @since   3.0.0
@@ -898,6 +931,31 @@ class Feedzy_Rss_Feeds_Admin extends Feedzy_Rss_Feeds_Admin_Abstract {
 	}
 
 	/**
+	 * Require the edit capability on a feed group or import before it can be deleted.
+	 *
+	 * Deletion maps to core post caps, while editing feed groups needs admin-only caps.
+	 *
+	 * @param string[] $caps    Primitive capabilities required for the checked capability.
+	 * @param string   $cap     Capability being checked.
+	 * @param int      $user_id User ID.
+	 * @param mixed[]  $args    Extra arguments; the first is the post ID for post capabilities.
+	 *
+	 * @return string[]
+	 */
+	public function require_edit_to_delete( array $caps, string $cap, $user_id, array $args ): array {
+		if ( 'delete_post' !== $cap || empty( $args[0] ) ) {
+			return $caps;
+		}
+
+		$post = get_post( $args[0] );
+		if ( ! $post || ! in_array( $post->post_type, array( 'feedzy_categories', 'feedzy_imports' ), true ) ) {
+			return $caps;
+		}
+
+		return array_merge( $caps, map_meta_cap( 'edit_post', $user_id, $post->ID ) );
+	}
+
+	/**
 	 * Method to add a meta box to `feedzy_categories`
 	 * custom post type.
 	 *
@@ -1687,7 +1745,7 @@ class Feedzy_Rss_Feeds_Admin extends Feedzy_Rss_Feeds_Admin_Abstract {
 	/**
 	 * Set up the HTTP parameters/headers.
 	 *
-	 * @param string $url The URl.
+	 * @param string|string[] $url The feed URL or URLs.
 	 *
 	 * @access  public
 	 */
@@ -1698,14 +1756,160 @@ class Feedzy_Rss_Feeds_Admin extends Feedzy_Rss_Feeds_Admin_Abstract {
 		// phpcs:ignore WordPressVIPMinimum.Hooks.RestrictedHooks.http_request_args
 		add_filter( 'http_request_args', array( $this, 'http_request_args' ) );
 
+		$this->fetching_feed  = true;
+		$this->fetch_deadline = 0.0;
+
+		if ( $this->is_page_view() ) {
+			$this->fetch_started  = microtime( true );
+			$this->fetch_deadline = $this->fetch_started + $this->page_budget( $url ) - self::$budget_used;
+			add_filter( 'pre_http_request', array( $this, 'stop_request_over_budget' ), 9, 1 );
+			add_action( 'requests-requests.before_redirect', array( $this, 'stop_over_budget' ), 9, 0 );
+			add_action( 'requests-requests.before_request', array( $this, 'cap_request_to_budget' ), 9, 5 );
+			add_action( 'http_api_curl', array( $this, 'cap_transfer_to_budget' ), 9, 1 );
+			add_action( 'requests-request.progress', array( $this, 'stop_over_budget' ), 9, 0 );
+		}
+
+		$this->add_url_guards();
+	}
+
+	/**
+	 * Restricts every HTTP request, and each redirect it follows, to publicly routable addresses
+	 * until remove_url_guards() runs.
+	 *
+	 * @return void
+	 */
+	public function add_url_guards() {
 		$this->pinned_resolve = array();
 
-		// Validate the request URL and any redirects to ensure they are publicly routable.
 		add_filter( 'pre_http_request', array( $this, 'validate_unsafe_request' ), 10, 3 );
 		add_action( 'requests-requests.before_redirect', array( $this, 'validate_redirect' ) );
 
-		// Pin the connection to a validated address if the request URL resolves to one or more publicly routable addresses.
+		// Pin the connection to the validated address, so a second DNS lookup cannot point it elsewhere.
 		add_action( 'http_api_curl', array( $this, 'pin_curl_resolve' ), 10, 3 );
+		add_action( 'requests-requests.before_request', array( $this, 'plan_fsockopen_socket' ), 10, 5 );
+		add_action( 'requests-fsockopen.before_request', array( $this, 'refuse_unpinned_fsockopen' ), 10, 0 );
+		add_action( 'requests-fsockopen.remote_socket', array( $this, 'pin_fsockopen_socket' ) );
+	}
+
+	/**
+	 * Lifts the restriction added by add_url_guards().
+	 *
+	 * @return void
+	 */
+	public function remove_url_guards() {
+		remove_filter( 'pre_http_request', array( $this, 'validate_unsafe_request' ), 10 );
+		remove_action( 'requests-requests.before_redirect', array( $this, 'validate_redirect' ) );
+		remove_action( 'http_api_curl', array( $this, 'pin_curl_resolve' ), 10 );
+		remove_action( 'requests-requests.before_request', array( $this, 'plan_fsockopen_socket' ), 10 );
+		remove_action( 'requests-fsockopen.before_request', array( $this, 'refuse_unpinned_fsockopen' ), 10 );
+		remove_action( 'requests-fsockopen.remote_socket', array( $this, 'pin_fsockopen_socket' ) );
+		$this->pinned_resolve   = array();
+		$this->fsockopen_socket = null;
+	}
+
+	/**
+	 * Skips a page-view feed request once the fetch has used up its time budget.
+	 *
+	 * @param false|array<string, mixed>|WP_Error $preempt Preemptive return value.
+	 * @return false|array<string, mixed>|WP_Error
+	 */
+	public function stop_request_over_budget( $preempt ) {
+		if ( false !== $preempt || $this->remaining_budget() > 0 ) {
+			return $preempt;
+		}
+
+		return new WP_Error(
+			'feedzy_fetch_time_budget',
+			__( 'An error occurred while fetching the feed.', 'feedzy-rss-feeds' )
+		);
+	}
+
+	/**
+	 * Aborts the current page-view Requests call once the fetch has used up its time budget:
+	 * before a redirect is validated, and between the chunks of a slowly trickling response.
+	 *
+	 * @return void
+	 *
+	 * @throws \WpOrg\Requests\Exception When the budget is spent (WP 6.2+).
+	 * @throws \Requests_Exception When the budget is spent (WP < 6.2).
+	 */
+	public function stop_over_budget() {
+		$this->require_budget();
+	}
+
+	/**
+	 * Seconds left of the page-view fetch budget, aborting the current Requests call when none are.
+	 *
+	 * @return float
+	 *
+	 * @throws \WpOrg\Requests\Exception When the budget is spent (WP 6.2+).
+	 * @throws \Requests_Exception When the budget is spent (WP < 6.2).
+	 */
+	private function require_budget() {
+		$remaining = $this->remaining_budget();
+		if ( $remaining <= 0 ) {
+			$this->abort_request( __( 'An error occurred while fetching the feed.', 'feedzy-rss-feeds' ), 'feedzy.fetch_time_budget' );
+		}
+
+		return $remaining;
+	}
+
+	/**
+	 * Gives each page-view request, redirect hops included, only the budget left once URL validation is done,
+	 * for connecting as well as for reading, whichever transport Requests uses.
+	 *
+	 * @param string                      $url     Request URL.
+	 * @param array<string, string>       $headers Request headers.
+	 * @param array<string, mixed>|string $data    Request body.
+	 * @param string                      $type    HTTP method.
+	 * @param array<string, mixed>        $options Requests options; timeout and connect_timeout are capped to the remaining budget.
+	 *
+	 * @return void
+	 *
+	 * @throws \WpOrg\Requests\Exception When the budget is spent (WP 6.2+).
+	 * @throws \Requests_Exception When the budget is spent (WP < 6.2).
+	 */
+	public function cap_request_to_budget( $url, $headers, $data, $type, &$options ) {
+		$remaining = $this->require_budget();
+
+		$options['timeout']         = min( (float) $options['timeout'], $remaining );
+		$options['connect_timeout'] = min( (float) $options['connect_timeout'], $remaining );
+	}
+
+	/**
+	 * Gives a page-view cURL transfer only the budget left once URL validation, including its DNS lookups, is done.
+	 *
+	 * @param resource $handle The cURL handle about to be sent.
+	 *
+	 * @return void
+	 *
+	 * @throws \WpOrg\Requests\Exception When the budget is spent (WP 6.2+).
+	 * @throws \Requests_Exception When the budget is spent (WP < 6.2).
+	 */
+	public function cap_transfer_to_budget( $handle ) {
+		$remaining = $this->require_budget();
+
+		// Replaces the timeout Requests set, which it never lowers below one second.
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.curl_curl_setopt
+		curl_setopt( $handle, CURLOPT_TIMEOUT_MS, (int) ceil( $remaining * 1000 ) );
+	}
+
+	/**
+	 * Seconds left of the page-view fetch budget; negative once it is spent.
+	 *
+	 * @return float
+	 */
+	private function remaining_budget() {
+		return $this->fetch_deadline - microtime( true );
+	}
+
+	/**
+	 * Whether a page-view fetch has used up its budget; imports have none.
+	 *
+	 * @return bool
+	 */
+	private function budget_spent() {
+		return 0.0 !== $this->fetch_deadline && $this->remaining_budget() <= 0;
 	}
 
 	/**
@@ -1739,26 +1943,36 @@ class Feedzy_Rss_Feeds_Admin extends Feedzy_Rss_Feeds_Admin_Abstract {
 	 * @return void
 	 *
 	 * @throws \WpOrg\Requests\Exception When the redirect target is not safe (WP 6.2+).
-	 * @throws \Exception When the redirect target is not safe (WP < 6.2).
+	 * @throws \Requests_Exception When the redirect target is not safe (WP < 6.2).
 	 */
 	public function validate_redirect( $location ) {
 		if ( $this->is_safe_url( $location ) ) {
 			return;
 		}
 
+		$this->abort_request( __( 'Invalid feed URL.', 'feedzy-rss-feeds' ), 'feedzy.unsafe_redirect' );
+	}
+
+	/**
+	 * Aborts the current Requests call from one of its hooks.
+	 *
+	 * @param string $message Error message.
+	 * @param string $type    Requests error type.
+	 *
+	 * @return never
+	 *
+	 * @throws \WpOrg\Requests\Exception Always (WP 6.2+).
+	 * @throws \Requests_Exception Always (WP < 6.2).
+	 */
+	private function abort_request( $message, $type ) {
 		// The Requests library does not provide a way to abort a request with a WP_Error,
 		// so we throw an exception instead. WP < 6.2 bundles the pre-namespace Requests
 		// library, where this class is `Requests_Exception` instead.
 		if ( class_exists( '\WpOrg\Requests\Exception' ) ) {
-			throw new \WpOrg\Requests\Exception(
-				esc_html__( 'Invalid feed URL.', 'feedzy-rss-feeds' ),
-				'feedzy.unsafe_redirect'
-			);
+			throw new \WpOrg\Requests\Exception( esc_html( $message ), esc_html( $type ) );
 		}
 
-		throw new \Exception(
-			esc_html__( 'Invalid feed URL.', 'feedzy-rss-feeds' )
-		);
+		throw new \Requests_Exception( esc_html( $message ), esc_html( $type ) );
 	}
 
 	/**
@@ -1859,6 +2073,67 @@ class Feedzy_Rss_Feeds_Admin extends Feedzy_Rss_Feeds_Admin_Abstract {
 	}
 
 	/**
+	 * Decides which socket a request, or redirect hop, may use if it is sent over Fsockopen,
+	 * which resolves the host again and fires no http_api_curl.
+	 *
+	 * Only direct HTTP is pinned: a proxied request connects to the proxy, which resolves the host,
+	 * and an HTTPS socket pointed at an IP loses SNI, which CDN-hosted feeds need.
+	 *
+	 * @param string                      $url     Request URL.
+	 * @param array<string, string>       $headers Request headers.
+	 * @param array<string, mixed>|string $data    Request body.
+	 * @param string                      $type    HTTP method.
+	 * @param array<string, mixed>        $options Requests options.
+	 *
+	 * @return void
+	 */
+	public function plan_fsockopen_socket( $url, $headers, $data, $type, $options ) {
+		$this->fsockopen_socket = '';
+
+		$parts  = wp_parse_url( (string) $url );
+		$scheme = strtolower( isset( $parts['scheme'] ) ? $parts['scheme'] : '' );
+
+		if ( ! empty( $options['proxy'] ) || 'http' !== $scheme ) {
+			return;
+		}
+
+		$port    = $this->get_url_port( (array) $parts, $scheme );
+		$address = strtolower( trim( isset( $parts['host'] ) ? $parts['host'] : '', '.' ) ) . ':' . $port;
+
+		// Pinned entries read "host:port:ip".
+		$this->fsockopen_socket = isset( $this->pinned_resolve[ $address ] )
+			? 'tcp://' . substr( $this->pinned_resolve[ $address ], strlen( $address ) + 1 ) . ':' . $port
+			: null;
+	}
+
+	/**
+	 * Refuses a Fsockopen HTTP request that cannot be tied to its validated address, before Requests opens the socket.
+	 *
+	 * @return void
+	 *
+	 * @throws \WpOrg\Requests\Exception When the request cannot be pinned (WP 6.2+).
+	 * @throws \Requests_Exception When the request cannot be pinned (WP < 6.2).
+	 */
+	public function refuse_unpinned_fsockopen() {
+		if ( null === $this->fsockopen_socket ) {
+			$this->abort_request( __( 'Invalid feed URL.', 'feedzy-rss-feeds' ), 'feedzy.unpinned_connection' );
+		}
+	}
+
+	/**
+	 * Connects a Fsockopen HTTP request to its validated address.
+	 *
+	 * @param string $remote_socket Socket Requests is about to open, "tcp://host:port" or "ssl://host:port".
+	 *
+	 * @return void
+	 */
+	public function pin_fsockopen_socket( &$remote_socket ) {
+		if ( ! empty( $this->fsockopen_socket ) ) {
+			$remote_socket = $this->fsockopen_socket;
+		}
+	}
+
+	/**
 	 * Resolves a hostname (or IP literal) to every IPv4/IPv6 address it maps to.
 	 *
 	 * @param string $host The hostname or IP literal.
@@ -1883,6 +2158,11 @@ class Feedzy_Rss_Feeds_Admin extends Feedzy_Rss_Feeds_Admin_Abstract {
 				}
 			}
 
+			// Out of budget: report no address, so the URL fails validation instead of passing on a partial answer.
+			if ( $this->budget_spent() ) {
+				return array();
+			}
+
 			// phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged
 			$aaaa_records = @dns_get_record( $host, DNS_AAAA );
 			if ( is_array( $aaaa_records ) ) {
@@ -1894,7 +2174,7 @@ class Feedzy_Rss_Feeds_Admin extends Feedzy_Rss_Feeds_Admin_Abstract {
 			}
 		}
 
-		if ( empty( $ips ) && function_exists( 'gethostbyname' ) ) {
+		if ( empty( $ips ) && function_exists( 'gethostbyname' ) && ! $this->budget_spent() ) {
 			$fallback = gethostbyname( $host );
 			if ( $fallback !== $host ) {
 				$ips[] = $fallback;
@@ -1997,18 +2277,23 @@ class Feedzy_Rss_Feeds_Admin extends Feedzy_Rss_Feeds_Admin_Abstract {
 	}
 
 	/**
-	 * Add additional HTTP request args.
+	 * Adjusts the arguments of feed requests, between pre_http_setup() and post_http_teardown().
 	 *
-	 * @param array $args HTTP request arguments.
-	 * @return array
+	 * @param array<string, mixed> $args HTTP request arguments.
+	 * @return array<string, mixed>
 	 */
 	public function http_request_args( $args ) {
-		// allow private IPs.
+		// The URL and its redirects are checked by validate_unsafe_request() and validate_redirect() instead.
 		$args['reject_unsafe_urls'] = false;
 		// allow SSLs to go through without certificate verification.
 		$args['sslverify'] = false;
-		// Set timeout. (Manual review: timeout is high for VIP).
-		$args['timeout'] = 300; // phpcs:ignore WordPressVIPMinimum.Performance.RemoteRequestTimeout.timeout_timeout
+
+		// Imports may wait on slow sources; page views get what is left of the fetch budget.
+		if ( 0.0 === $this->fetch_deadline ) {
+			$args['timeout'] = 300; // phpcs:ignore WordPressVIPMinimum.Performance.RemoteRequestTimeout.timeout_timeout
+		} else {
+			$args['timeout'] = min( (float) $args['timeout'], max( 0.0, $this->remaining_budget() ) );
+		}
 
 		return $args;
 	}
@@ -2074,10 +2359,17 @@ class Feedzy_Rss_Feeds_Admin extends Feedzy_Rss_Feeds_Admin_Abstract {
 	 */
 	public function post_http_teardown( $url ) {
 		remove_filter( 'http_headers_useragent', array( $this, 'add_user_agent' ) );
-		remove_filter( 'pre_http_request', array( $this, 'validate_unsafe_request' ), 10 );
-		remove_action( 'requests-requests.before_redirect', array( $this, 'validate_redirect' ) );
-		remove_action( 'http_api_curl', array( $this, 'pin_curl_resolve' ), 10 );
-		$this->pinned_resolve = array();
+		remove_filter( 'http_request_args', array( $this, 'http_request_args' ) );
+		$this->remove_url_guards();
+		remove_filter( 'pre_http_request', array( $this, 'stop_request_over_budget' ), 9 );
+		remove_action( 'requests-requests.before_redirect', array( $this, 'stop_over_budget' ), 9 );
+		remove_action( 'requests-requests.before_request', array( $this, 'cap_request_to_budget' ), 9 );
+		remove_action( 'http_api_curl', array( $this, 'cap_transfer_to_budget' ), 9 );
+		remove_action( 'requests-request.progress', array( $this, 'stop_over_budget' ), 9 );
+		if ( $this->fetching_feed && 0.0 !== $this->fetch_deadline ) {
+			self::$budget_used += microtime( true ) - $this->fetch_started;
+		}
+		$this->fetching_feed = false;
 	}
 
 	/**
@@ -2293,19 +2585,11 @@ class Feedzy_Rss_Feeds_Admin extends Feedzy_Rss_Feeds_Admin_Abstract {
 
 		switch ( $post_action ) {
 			case 'validate_clean':
-				// remove invalid URLs from this category.
-				$urls    = get_post_meta( $post_id, 'feedzy_category_feed', true );
-				$return  = $this->check_source_validity( $urls, $post_id, false, null );
-				$valid   = $return['valid'];
-				$invalid = $return['invalid'];
-				if ( ! empty( $valid ) ) {
-					remove_filter( 'update_post_metadata', array( $this, 'validate_category_feeds' ) );
-					update_post_meta( $post_id, 'feedzy_category_feed', implode( ', ', $valid ) );
-				}
-				wp_send_json_success( array( 'invalid' => count( $invalid ) ) );
+				$this->validate_clean_category( (int) $post_id );
 				break;
 			case 'validate_feeds_group':
-				$feeds = isset( $_POST['feeds'] ) ? sanitize_text_field( wp_unslash( $_POST['feeds'] ) ) : '';
+				$feeds = isset( $_POST['feeds'] ) ? sanitize_textarea_field( wp_unslash( $_POST['feeds'] ) ) : '';
+				$feeds = preg_replace( '/\s*,\s*|\R/', ',', $feeds );
 				if ( empty( $feeds ) ) {
 					wp_send_json_error( __( 'No feeds provided for validation.', 'feedzy-rss-feeds' ) );
 				}
@@ -2322,6 +2606,29 @@ class Feedzy_Rss_Feeds_Admin extends Feedzy_Rss_Feeds_Admin_Abstract {
 					)
 				);
 		}
+	}
+
+	/**
+	 * Remove invalid feed URLs from a feed group and report how many were removed.
+	 *
+	 * @param int $post_id Feed group post ID.
+	 *
+	 * @return void
+	 */
+	private function validate_clean_category( int $post_id ): void {
+		if ( 'feedzy_categories' !== get_post_type( $post_id ) || ! current_user_can( 'edit_post', $post_id ) ) {
+			wp_send_json_error( array( 'msg' => __( 'You do not have permission to do this.', 'feedzy-rss-feeds' ) ), 403 );
+		}
+
+		$urls    = get_post_meta( $post_id, 'feedzy_category_feed', true );
+		$return  = $this->check_source_validity( $urls, $post_id, false, null );
+		$valid   = $return['valid'];
+		$invalid = $return['invalid'];
+		if ( ! empty( $valid ) ) {
+			remove_filter( 'update_post_metadata', array( $this, 'validate_category_feeds' ) );
+			update_post_meta( $post_id, 'feedzy_category_feed', implode( ', ', $valid ) );
+		}
+		wp_send_json_success( array( 'invalid' => count( $invalid ) ) );
 	}
 
 	/**
@@ -2495,7 +2802,8 @@ class Feedzy_Rss_Feeds_Admin extends Feedzy_Rss_Feeds_Admin_Abstract {
 	 * Setup wizard process.
 	 */
 	public function feedzy_wizard_step_process() {
-		if ( ! feedzy_current_user_can() ) {
+		// Same capability as the Setup Wizard screen: the steps write the site-wide wizard state.
+		if ( ! current_user_can( 'manage_options' ) ) {
 			return wp_send_json( array( 'status' => 0 ) );
 		}
 
@@ -2922,11 +3230,13 @@ class Feedzy_Rss_Feeds_Admin extends Feedzy_Rss_Feeds_Admin_Abstract {
 		$wizard_data = get_option( 'feedzy_wizard_data', array() );
 		if ( 'block_editor' === $type ) {
 			$add_basic_shortcode = true;
-			$basic_shortcode     = $this->feedzy_block_editor_content( $wizard_data );
+			// Preserve block JSON escapes when the post APIs unslash content.
+			$basic_shortcode = wp_slash( $this->feedzy_block_editor_content( $wizard_data ) );
 		}
 		$post_title = __( 'Feedzy Demo Page', 'feedzy-rss-feeds' );
-		$page_id    = post_exists( $post_title, '', '', 'page' );
-		$args       = array(
+		$page_id    = feedzy_get_setup_wizard_post_id( 'feedzy_wizard_page_id', 'page', $post_title );
+		feedzy_require_edit_post( $page_id, 'page' );
+		$args = array(
 			'post_type'    => 'page',
 			'post_title'   => $post_title,
 			'post_content' => $add_basic_shortcode ? $basic_shortcode : '',
@@ -2934,6 +3244,9 @@ class Feedzy_Rss_Feeds_Admin extends Feedzy_Rss_Feeds_Admin_Abstract {
 		);
 		if ( ! $page_id ) {
 			$page_id = wp_insert_post( $args );
+			if ( $page_id ) {
+				update_option( 'feedzy_wizard_page_id', $page_id, false );
+			}
 		} else {
 			$args['ID'] = $page_id;
 			$page_id    = wp_update_post( $args );
@@ -2966,7 +3279,7 @@ class Feedzy_Rss_Feeds_Admin extends Feedzy_Rss_Feeds_Admin_Abstract {
 	/**
 	 * Create post content for block editor.
 	 *
-	 * @param array $wizard_data Setup wizard data.
+	 * @param array{feed?: string} $wizard_data Setup wizard data.
 	 * @return string
 	 */
 	public function feedzy_block_editor_content( $wizard_data = array() ) {
@@ -2975,8 +3288,16 @@ class Feedzy_Rss_Feeds_Admin extends Feedzy_Rss_Feeds_Admin_Abstract {
 			return $post_content;
 		}
 
-		$feed_url     = $wizard_data['feed'];
-		$post_content = '<!-- wp:feedzy-rss-feeds/loop {"feed":{"type":"url","source":["' . esc_url( $feed_url ) . '"]}} --><!-- wp:group {"style":{"spacing":{"padding":{"top":"var:preset|spacing|30","bottom":"var:preset|spacing|30","left":"var:preset|spacing|30","right":"var:preset|spacing|30"},"margin":{"top":"var:preset|spacing|30","bottom":"var:preset|spacing|30"}}},"layout":{"type":"constrained"}} --><div class="wp-block-group" style="margin-top:var(--wp--preset--spacing--30);margin-bottom:var(--wp--preset--spacing--30);padding-top:var(--wp--preset--spacing--30);padding-right:var(--wp--preset--spacing--30);padding-bottom:var(--wp--preset--spacing--30);padding-left:var(--wp--preset--spacing--30)"><!-- wp:image --><figure class="wp-block-image"><a href="{{feedzy_url}}"><img src="' . esc_url( FEEDZY_ABSURL . 'img/feedzy.svg' ) . '" alt="{{feedzy_title}}"/></a></figure><!-- /wp:image --><!-- wp:paragraph --><p><a href="{{feedzy_url}}">{{feedzy_title}}</a></p><!-- /wp:paragraph --><!-- wp:paragraph {"fontSize":"medium"} --><p class="has-medium-font-size">{{feedzy_meta}}</p><!-- /wp:paragraph --><!-- wp:paragraph {"fontSize":"small"} --><p class="has-small-font-size">{{feedzy_description}}</p><!-- /wp:paragraph --></div><!-- /wp:group --><!-- /wp:feedzy-rss-feeds/loop -->';
+		$feed_urls       = array_values( array_filter( array_map( 'esc_url_raw', array_map( 'trim', explode( ',', $wizard_data['feed'] ) ) ) ) );
+		$feed_attributes = serialize_block_attributes(
+			array(
+				'feed' => array(
+					'type'   => 'url',
+					'source' => $feed_urls,
+				),
+			)
+		);
+		$post_content    = '<!-- wp:feedzy-rss-feeds/loop ' . $feed_attributes . ' --><!-- wp:group {"style":{"spacing":{"padding":{"top":"var:preset|spacing|30","bottom":"var:preset|spacing|30","left":"var:preset|spacing|30","right":"var:preset|spacing|30"},"margin":{"top":"var:preset|spacing|30","bottom":"var:preset|spacing|30"}}},"layout":{"type":"constrained"}} --><div class="wp-block-group" style="margin-top:var(--wp--preset--spacing--30);margin-bottom:var(--wp--preset--spacing--30);padding-top:var(--wp--preset--spacing--30);padding-right:var(--wp--preset--spacing--30);padding-bottom:var(--wp--preset--spacing--30);padding-left:var(--wp--preset--spacing--30)"><!-- wp:image --><figure class="wp-block-image"><a href="{{feedzy_url}}"><img src="' . esc_url( FEEDZY_ABSURL . 'img/feedzy.svg' ) . '" alt="{{feedzy_title}}"/></a></figure><!-- /wp:image --><!-- wp:paragraph --><p><a href="{{feedzy_url}}">{{feedzy_title}}</a></p><!-- /wp:paragraph --><!-- wp:paragraph {"fontSize":"medium"} --><p class="has-medium-font-size">{{feedzy_meta}}</p><!-- /wp:paragraph --><!-- wp:paragraph {"fontSize":"small"} --><p class="has-small-font-size">{{feedzy_description}}</p><!-- /wp:paragraph --></div><!-- /wp:group --><!-- /wp:feedzy-rss-feeds/loop -->';
 		return $post_content;
 	}
 
@@ -3523,6 +3844,11 @@ class Feedzy_Rss_Feeds_Admin extends Feedzy_Rss_Feeds_Admin_Abstract {
 				! wp_verify_nonce( sanitize_text_field( wp_unslash( $_POST['nonce'] ) ), FEEDZY_BASEFILE )
 			) {
 				wp_send_json_error( array( 'message' => __( 'Security check failed.', 'feedzy-rss-feeds' ) ) );
+			}
+
+			// The Feedzy blocks also run in the block Widgets editor, which requires edit_theme_options.
+			if ( ! current_user_can( 'edit_posts' ) && ! current_user_can( 'edit_theme_options' ) ) {
+				wp_send_json_error( array( 'message' => __( 'You do not have permission to do this.', 'feedzy-rss-feeds' ) ), 403 );
 			}
 
 			$feed_urls = isset( $_POST['feed_url'] ) ? sanitize_text_field( wp_unslash( $_POST['feed_url'] ) ) : '';

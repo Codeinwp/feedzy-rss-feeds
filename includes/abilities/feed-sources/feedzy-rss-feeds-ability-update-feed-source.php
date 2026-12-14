@@ -58,7 +58,7 @@ class Feedzy_Rss_Feeds_Ability_Update_Feed_Source extends Feedzy_Rss_Feeds_Abili
 
 		$post_type = get_post_type_object( 'feedzy_categories' );
 		$cap       = ( $post_type && isset( $post_type->cap->edit_post ) ) ? $post_type->cap->edit_post : 'edit_posts';
-		if ( ! current_user_can( $cap ) ) {
+		if ( ! current_user_can( $cap, $post_id ) ) {
 			return Feedzy_Rss_Feeds_Ability_Helpers::error(
 				'feedzy_forbidden',
 				__( 'You do not have permission to do this.', 'feedzy-rss-feeds' ),
@@ -83,6 +83,13 @@ class Feedzy_Rss_Feeds_Ability_Update_Feed_Source extends Feedzy_Rss_Feeds_Abili
 		}
 
 		if ( ! empty( $input['status'] ) && in_array( $input['status'], array( 'publish', 'draft' ), true ) ) {
+			if ( 'publish' === $input['status'] && ! feedzy_current_user_can_publish( 'feedzy_categories' ) ) {
+				return Feedzy_Rss_Feeds_Ability_Helpers::error(
+					'feedzy_forbidden',
+					__( 'You do not have permission to do this.', 'feedzy-rss-feeds' ),
+					array( 'status' => 403 )
+				);
+			}
 			$update_data['post_status'] = $input['status'];
 		}
 
@@ -98,7 +105,7 @@ class Feedzy_Rss_Feeds_Ability_Update_Feed_Source extends Feedzy_Rss_Feeds_Abili
 				array_map( 'esc_url_raw', (array) $input['feeds'] )
 			);
 			if ( ! empty( $feeds ) ) {
-				update_post_meta( $post_id, 'feedzy_category_feed', implode( "\n", $feeds ) );
+				update_post_meta( $post_id, 'feedzy_category_feed', implode( ', ', $feeds ) );
 			}
 		}
 
