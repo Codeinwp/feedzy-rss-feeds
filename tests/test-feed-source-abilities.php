@@ -151,6 +151,25 @@ class Test_Feed_Source_Abilities extends WP_UnitTestCase {
 		$this->assertInstanceOf( WP_Post::class, get_post( $id ) );
 	}
 
+	public function test_rest_create_check_survives_post_type_with_null_cap(): void {
+		register_post_type(
+			'feedzy_null_cap',
+			array(
+				'show_in_rest' => true,
+				'capabilities' => array( 'edit_others_posts' => null ),
+			)
+		);
+		try {
+			$request = new WP_REST_Request( 'POST', '/wp/v2/feedzy_null_cap' );
+			$request->set_param( 'author', self::factory()->user->create() );
+			$result = ( new WP_REST_Posts_Controller( 'feedzy_null_cap' ) )->create_item_permissions_check( $request );
+			$this->assertWPError( $result );
+			$this->assertSame( 'rest_cannot_edit_others', $result->get_error_code() );
+		} finally {
+			unregister_post_type( 'feedzy_null_cap' );
+		}
+	}
+
 	public function test_invalid_feed_is_filtered_individually(): void {
 		$input   = $this->feeds;
 		$input[] = 'https://93.184.215.14/feedzy-fixture/invalid';
