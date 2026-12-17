@@ -151,6 +151,73 @@ class Test_Feed_Source_Abilities extends WP_UnitTestCase {
 		$this->assertInstanceOf( WP_Post::class, get_post( $id ) );
 	}
 
+	public function test_rest_create_check_survives_post_type_with_null_cap(): void {
+		register_post_type(
+			'feedzy_null_cap',
+			array(
+				'show_in_rest' => true,
+				'capabilities' => array( 'edit_others_posts' => null ),
+			)
+		);
+		try {
+			$request = new WP_REST_Request( 'POST', '/wp/v2/feedzy_null_cap' );
+			$request->set_param( 'author', self::factory()->user->create() );
+			$result = ( new WP_REST_Posts_Controller( 'feedzy_null_cap' ) )->create_item_permissions_check( $request );
+			$this->assertWPError( $result );
+			$this->assertSame( 'rest_cannot_edit_others', $result->get_error_code() );
+		} finally {
+			unregister_post_type( 'feedzy_null_cap' );
+		}
+	}
+
+	public function test_every_ability_converts_object_input_to_arrays(): void {
+		$abilities = array_filter(
+			wp_get_abilities(),
+			static function ( WP_Ability $ability ): bool {
+				return $ability instanceof Feedzy_Rss_Feeds_Ability;
+			}
+		);
+		$this->assertNotEmpty( $abilities );
+		$input = (object) array(
+			'id'     => 7,
+			'nested' => (object) array( 'list' => array( (object) array( 'key' => 'value' ) ) ),
+		);
+		$serializable = new class() implements JsonSerializable {
+			public function jsonSerialize(): array {
+				return array( 'id' => 7 );
+			}
+		};
+		foreach ( $abilities as $ability ) {
+			$this->assertSame(
+				array( 'id' => 7, 'nested' => array( 'list' => array( array( 'key' => 'value' ) ) ) ),
+				$ability->normalize_input( $input ),
+				$ability->get_name()
+			);
+			$this->assertSame( array( 'id' => 7 ), $ability->normalize_input( $serializable ), $ability->get_name() );
+			$this->assertSame( array(), $ability->normalize_input( '' ), $ability->get_name() );
+		}
+		$this->assertSame(
+			array( 'title' => '' ),
+			wp_get_ability( 'feedzy/create-feed-source' )->normalize_input( array( 'title' => '' ) )
+		);
+	}
+
+	public function test_get_feed_source_accepts_object_input(): void {
+		$id   = $this->seed_feed_source( $this->feeds[0] );
+		$data = $this->execute_ability( 'get-feed-source', (object) array( 'id' => $id ) );
+		$this->assertSame( array( $this->feeds[0] ), $data['feeds'] );
+	}
+
+	public function test_editor_object_input_is_denied_before_deleting_administrator_feed_source(): void {
+		$id = $this->seed_feed_source( $this->feeds[0] );
+		wp_set_current_user( self::factory()->user->create( array( 'role' => 'editor' ) ) );
+		$this->setExpectedIncorrectUsage( 'WP_Ability::execute' );
+		$result = wp_get_ability( 'feedzy/delete-feed-source' )->execute( (object) array( 'id' => $id, 'force' => true ) );
+		$this->assertWPError( $result );
+		$this->assertSame( 'ability_invalid_permissions', $result->get_error_code() );
+		$this->assertSame( 'publish', get_post_status( $id ) );
+	}
+
 	public function test_invalid_feed_is_filtered_individually(): void {
 		$input   = $this->feeds;
 		$input[] = 'https://93.184.215.14/feedzy-fixture/invalid';

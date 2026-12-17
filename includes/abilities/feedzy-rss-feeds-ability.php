@@ -87,6 +87,45 @@ abstract class Feedzy_Rss_Feeds_Ability extends WP_Ability {
 	abstract public function execute_callback( ?array $input = null );
 
 	/**
+	 * Convert object-like input to arrays before core validates it and runs the permission and execute callbacks.
+	 *
+	 * Core accepts `stdClass`, `JsonSerializable` and `''` for an object schema and passes them through unchanged.
+	 *
+	 * @param mixed $input Optional. Raw ability input. Default `null`.
+	 * @return mixed Input with every object-like value converted to an array, or a `WP_Error` from the core filter.
+	 */
+	public function normalize_input( $input = null ) {
+		$input = parent::normalize_input( $input );
+
+		return is_wp_error( $input ) ? $input : self::objects_to_arrays( $input, $this->get_input_schema() );
+	}
+
+	/**
+	 * Recursively convert the values `rest_is_object()` accepts to associative arrays.
+	 *
+	 * An empty string is converted only where the schema resolves it to an object.
+	 *
+	 * @param mixed                $value  Value to convert.
+	 * @param array<string, mixed> $schema JSON Schema of the value; empty when unknown.
+	 * @return mixed
+	 */
+	private static function objects_to_arrays( $value, array $schema ) {
+		if ( rest_is_object( $value ) && ( '' !== $value || 'object' === rest_get_best_type_for_value( $value, (array) ( $schema['type'] ?? array() ) ) ) ) {
+			$value = rest_sanitize_object( $value );
+		}
+		if ( ! is_array( $value ) ) {
+			return $value;
+		}
+
+		foreach ( $value as $key => $item ) {
+			$child         = $schema['properties'][ $key ] ?? $schema['items'] ?? $schema['additionalProperties'] ?? array();
+			$value[ $key ] = self::objects_to_arrays( $item, is_array( $child ) ? $child : array() );
+		}
+
+		return $value;
+	}
+
+	/**
 	 * Meta configuration for this ability.
 	 *
 	 * @return array<string, mixed>
