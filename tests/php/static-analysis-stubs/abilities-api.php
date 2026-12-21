@@ -20,5 +20,20 @@ if ( ! class_exists( 'WP_Ability' ) ) {
 		 * @param array<string, mixed> $args The ability arguments.
 		 */
 		public function __construct( $name, $args ) {}
+
+		/**
+		 * Applies the input schema default and the `wp_ability_normalize_input` filter.
+		 *
+		 * @param mixed $input The raw ability input.
+		 * @return mixed
+		 */
+		public function normalize_input( $input = null ) {}
+
+		/**
+		 * Retrieves the input schema for the ability.
+		 *
+		 * @return array<string, mixed>
+		 */
+		public function get_input_schema(): array {}
 	}
 }
