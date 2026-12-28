@@ -1,3 +1,7 @@
+##### [Version 5.2.20](https://github.com/Codeinwp/feedzy-rss-feeds/compare/v5.2.19...v5.2.20) (2026-12-28)
+
+- Fixed editor crashes when custom post types use null capabilities
+
 ##### [Version 5.2.19](https://github.com/Codeinwp/feedzy-rss-feeds/compare/v5.2.18...v5.2.19) (2026-12-14)
 
 - Fixed feed groups losing multiple feed URLs after creation
