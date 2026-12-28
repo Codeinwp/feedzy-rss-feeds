@@ -936,13 +936,13 @@ class Feedzy_Rss_Feeds_Admin extends Feedzy_Rss_Feeds_Admin_Abstract {
 	 * Deletion maps to core post caps, while editing feed groups needs admin-only caps.
 	 *
 	 * @param string[] $caps    Primitive capabilities required for the checked capability.
-	 * @param string   $cap     Capability being checked.
+	 * @param mixed    $cap     Capability being checked; null when a post type registers a null cap.
 	 * @param int      $user_id User ID.
 	 * @param mixed[]  $args    Extra arguments; the first is the post ID for post capabilities.
 	 *
 	 * @return string[]
 	 */
-	public function require_edit_to_delete( array $caps, string $cap, $user_id, array $args ): array {
+	public function require_edit_to_delete( array $caps, $cap, $user_id, array $args ): array {
 		if ( 'delete_post' !== $cap || empty( $args[0] ) ) {
 			return $caps;
 		}
