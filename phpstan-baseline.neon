@@ -721,11 +721,6 @@ parameters:
 			path: includes/admin/feedzy-rss-feeds-import.php
 
 		-
-			message: "#^Call to function is_wp_error\\(\\) with string will always evaluate to false\\.$#"
-			count: 1
-			path: includes/admin/feedzy-rss-feeds-import.php
-
-		-
 			message: "#^Else branch is unreachable because previous condition is always true\\.$#"
 			count: 1
 			path: includes/admin/feedzy-rss-feeds-import.php
@@ -957,11 +952,6 @@ parameters:
 
 		-
 			message: "#^is_wp_error\\(int\\<0, max\\>\\) will always evaluate to false\\.$#"
-			count: 1
-			path: includes/admin/feedzy-rss-feeds-import.php
-
-		-
-			message: "#^is_wp_error\\(string\\) will always evaluate to false\\.$#"
 			count: 1
 			path: includes/admin/feedzy-rss-feeds-import.php
 

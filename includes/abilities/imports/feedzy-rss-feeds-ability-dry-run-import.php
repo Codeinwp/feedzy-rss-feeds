@@ -155,13 +155,15 @@ class Feedzy_Rss_Feeds_Ability_Dry_Run_Import extends Feedzy_Rss_Feeds_Ability {
 			$options = apply_filters( 'feedzy_shortcode_options', $options, $job );
 		}
 
-		$admin              = Feedzy_Rss_Feeds::instance()->get_admin();
-		$options            = $admin->sanitize_attr( $options, $source );
-		$options['max']     = 50;
-		$options['__jobID'] = $job_id;
+		$admin               = Feedzy_Rss_Feeds::instance()->get_admin();
+		$options             = $admin->sanitize_attr( $options, $source );
+		$options['max']      = 50;
+		$options['__jobID']  = $job_id;
+		$options['_dryrun_'] = 'yes';
 
 		$importer       = new Feedzy_Rss_Feeds_Import( Feedzy_Rss_Feeds::get_plugin_name(), Feedzy_Rss_Feeds::get_version() );
 		$import_content = $job ? (string) get_post_meta( $job_id, 'import_post_content', true ) : '[#item_content]';
+		$featured_img   = $job ? (string) get_post_meta( $job_id, 'import_post_featured_img', true ) : '[#item_image]';
 
 		$matching = $importer->get_job_feed( $options, $import_content );
 		if ( is_wp_error( $matching ) ) {
@@ -176,6 +178,8 @@ class Feedzy_Rss_Feeds_Ability_Dry_Run_Import extends Feedzy_Rss_Feeds_Ability {
 			$all                   = $importer->get_job_feed( $unfiltered, $import_content );
 			$all                   = is_array( $all ) ? array_values( $all ) : $matching;
 		}
+
+		$original_items = $importer->get_original_items( $options, $import_content, $featured_img );
 
 		$matching_keys = array();
 		foreach ( $matching as $position => $item ) {
@@ -235,6 +239,9 @@ class Feedzy_Rss_Feeds_Ability_Dry_Run_Import extends Feedzy_Rss_Feeds_Ability {
 
 			if ( 'import' === $decision ) {
 				++$summary['would_import'];
+				$original_item = $original_items[ $item['item_unique_hash'] ] ?? $item;
+				$image         = $importer->get_import_image_url( $item, $original_item, $import_content, $featured_img, $job_id, $source, $post_type );
+				$row['image']  = $importer->is_base64_image( $image ) ? '[base64 data]' : esc_url_raw( $image );
 			}
 
 			$row['decision'] = $decision;
