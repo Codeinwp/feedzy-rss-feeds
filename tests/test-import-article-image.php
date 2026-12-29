@@ -60,6 +60,8 @@ class Test_Import_Article_Image extends WP_Ajax_UnitTestCase {
 		remove_filter( 'pre_http_request', array( $this, 'mock_request' ), 10 );
 		remove_filter( 'feedzy_item_filter', array( $this, 'add_full_content' ) );
 		remove_filter( 'wp_doing_cron', '__return_true' );
+		remove_filter( 'product_feedzy_license_plan', array( $this, 'license_plan' ) );
+		remove_all_filters( 'feedzy_parse_custom_tags' );
 		foreach ( get_posts( array( 'post_type' => 'attachment', 'post_status' => 'any', 'numberposts' => -1, 'fields' => 'ids' ) ) as $attachment_id ) {
 			wp_delete_attachment( $attachment_id, true );
 		}
@@ -287,6 +289,83 @@ class Test_Import_Article_Image extends WP_Ajax_UnitTestCase {
 		$this->assertFalse( has_post_thumbnail( $this->run_import( $import_id ) ) );
 	}
 
+	/**
+	 * Values of a custom image tag and the image the import uses.
+	 *
+	 * @return array<string, array{string, string, int}>
+	 */
+	public function custom_tag_values(): array {
+		return array(
+			'empty tag' => array( '', self::SERVICE_IMAGE, 1 ),
+			'image tag' => array( self::FEED_IMAGE, self::FEED_IMAGE, 0 ),
+		);
+	}
+
+	/**
+	 * @dataProvider custom_tag_values
+	 *
+	 * @param string $value            Value of the custom tag.
+	 * @param string $expected         Image the import uses.
+	 * @param int    $service_requests Requests one path sends to the image service.
+	 */
+	public function test_every_path_resolves_a_custom_featured_image_tag( string $value, string $expected, int $service_requests ): void {
+		$this->define_service();
+		$this->add_custom_tag( $value );
+		$this->service_answer = $this->service_json( self::SERVICE_IMAGE );
+		$import_id            = $this->create_import();
+		update_post_meta( $import_id, 'import_post_featured_img', '[#item_custom_image]' );
+		$attachment_import_id = $this->create_import();
+		update_post_meta( $attachment_import_id, 'import_post_featured_img', '[#item_custom_image]' );
+		update_post_meta( $attachment_import_id, 'import_post_type', 'attachment' );
+		update_post_meta( $attachment_import_id, 'import_post_title', 'Attachment [#item_title]' );
+
+		$this->assertSame( array( $expected ), $this->dry_run_images( array( 'job_id' => $import_id ) ) );
+		$output = $this->preview( '[#item_custom_image]' );
+		$this->assertStringContainsString( 'dashicons-yes pass"></i>Image', $output );
+		$this->assertTrue( has_post_thumbnail( $this->run_import( $import_id ) ) );
+		$this->assertTrue( wp_attachment_is_image( $this->run_import( $attachment_import_id ) ) );
+		$this->assertContains( $expected, $this->requests );
+		$this->assertSame( 4 * $service_requests, $this->count_service_requests() );
+	}
+
+	public function test_previews_read_a_custom_tag_from_the_original_item(): void {
+		$this->define_service();
+		$this->service_answer = '{"url":""}';
+		$this->add_custom_tag( self::FEED_IMAGE );
+		$full_content = static function ( $url, $content ) {
+			if ( '[#item_content]' !== $content ) {
+				add_filter( 'feedzy_item_filter', array( self::class, 'mark_full_content_item' ) );
+			} else {
+				remove_filter( 'feedzy_item_filter', array( self::class, 'mark_full_content_item' ) );
+			}
+			return $url;
+		};
+		add_filter( 'feedzy_import_feed_url', $full_content, 10, 2 );
+		$import_id = $this->create_import();
+		update_post_meta( $import_id, 'import_post_content', '[#item_full_content]' );
+		update_post_meta( $import_id, 'import_post_featured_img', '[#item_custom_image]' );
+
+		try {
+			$this->assertSame( array( self::FEED_IMAGE ), $this->dry_run_images( array( 'job_id' => $import_id ) ) );
+			$this->assertStringNotContainsString( 'Unable to find image', $this->preview( '[#item_custom_image]', '[#item_full_content]' ) );
+		} finally {
+			remove_filter( 'feedzy_import_feed_url', $full_content, 10 );
+			remove_filter( 'feedzy_item_filter', array( self::class, 'mark_full_content_item' ) );
+		}
+	}
+
+	/**
+	 * Mark an item read from the full content feed.
+	 *
+	 * @param array<string, mixed> $item Feed item.
+	 *
+	 * @return array<string, mixed>
+	 */
+	public static function mark_full_content_item( array $item ): array {
+		$item['item_full_content'] = '<p>Text</p>';
+		return $item;
+	}
+
 	public function test_previews_use_the_image_set_by_the_retrieve_image_filter(): void {
 		$this->define_service();
 		$filter = static function (): string {
@@ -477,14 +556,14 @@ class Test_Import_Article_Image extends WP_Ajax_UnitTestCase {
 	/**
 	 * Preview the import from its edit screen and return the markup.
 	 */
-	private function preview(): string {
+	private function preview( string $featured_img = '[#item_image]', string $content = '[#item_content]' ): string {
 		// sanitize_url() prefixes the first field with http://, so the import data comes second.
 		$fields = array(
 			'post_title'       => 'Article image import',
 			'feedzy_meta_data' => array(
 				'source'                   => $this->feed_url,
-				'import_post_content'      => '[#item_content]',
-				'import_post_featured_img' => '[#item_image]',
+				'import_post_content'      => $content,
+				'import_post_featured_img' => $featured_img,
 			),
 		);
 
@@ -521,6 +600,25 @@ class Test_Import_Article_Image extends WP_Ajax_UnitTestCase {
 		$this->assertNotWPError( $result );
 		$this->assertTrue( $result['success'], (string) wp_json_encode( $result ) );
 		return wp_list_pluck( $result['data']['items'], 'image' );
+	}
+
+	/**
+	 * Resolve the custom image tag from the original feed item, as Pro does.
+	 */
+	private function add_custom_tag( string $value ): void {
+		add_filter( 'product_feedzy_license_plan', array( $this, 'license_plan' ) );
+		add_filter(
+			'feedzy_parse_custom_tags',
+			static function ( string $content, array $item ) use ( $value ): string {
+				return str_replace( '[#item_custom_image]', isset( $item['item_full_content'] ) ? '' : $value, $content );
+			},
+			10,
+			2
+		);
+	}
+
+	public function license_plan(): int {
+		return 2;
 	}
 
 	private function count_service_requests(): int {

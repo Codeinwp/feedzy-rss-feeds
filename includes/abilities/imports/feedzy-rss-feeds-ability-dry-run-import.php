@@ -179,6 +179,8 @@ class Feedzy_Rss_Feeds_Ability_Dry_Run_Import extends Feedzy_Rss_Feeds_Ability {
 			$all                   = is_array( $all ) ? array_values( $all ) : $matching;
 		}
 
+		$original_items = $importer->get_original_items( $options, $import_content, $featured_img );
+
 		$matching_keys = array();
 		foreach ( $matching as $position => $item ) {
 			$matching_keys[ $this->item_key( $item ) ] = $position;
@@ -237,9 +239,8 @@ class Feedzy_Rss_Feeds_Ability_Dry_Run_Import extends Feedzy_Rss_Feeds_Ability {
 
 			if ( 'import' === $decision ) {
 				++$summary['would_import'];
-				if ( '' === $row['image'] && Feedzy_Rss_Feeds_Import::uses_item_image( $import_content, $featured_img ) ) {
-					$row['image'] = esc_url_raw( $importer->get_article_image_url( $item, $job_id, $source ) );
-				}
+				$original_item = $original_items[ $item['item_unique_hash'] ] ?? $item;
+				$row['image']  = esc_url_raw( $importer->get_import_image_url( $item, $original_item, $import_content, $featured_img, $job_id, $source ) );
 			}
 
 			$row['decision'] = $decision;
