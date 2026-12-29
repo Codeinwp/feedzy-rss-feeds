@@ -1698,7 +1698,7 @@ class Feedzy_Rss_Feeds_Import {
 			$original_items     = $this->get_original_items( $options, $import_content, $featured_img );
 
 			$set_import_image = function ( $item ) use ( $import_content, $featured_img, $original_items, $feedzy_meta_data ) {
-				$item['item_img_path'] = $this->get_import_image_url( $item, $original_items[ $item['item_unique_hash'] ] ?? $item, $import_content, $featured_img, 0, $feedzy_meta_data['source'] );
+				$item['item_img_path'] = $this->get_import_image_url( $item, $original_items[ $item['item_unique_hash'] ] ?? $item, $import_content, $featured_img, 0, $feedzy_meta_data['source'], $feedzy_meta_data['import_post_type'] ?? 'post' );
 				return $item;
 			};
 			// Runs after Pro adds the full content at 999.
@@ -2665,7 +2665,7 @@ class Feedzy_Rss_Feeds_Import {
 				$feed_img_tag     = ! empty( $import_featured_img ) && is_string( $import_featured_img ) ? $import_featured_img : '';
 
 				if ( '' !== $feed_img_tag ) {
-					$image_source_url = $this->get_featured_image_url( $item, $item_obj, $feed_img_tag, $job->ID, $source );
+					$image_source_url = $this->get_featured_image_url( $item, $item_obj, $feed_img_tag, $job->ID, $source, $import_post_type );
 					$img_success      = '' !== $image_source_url;
 					if ( $image_source_url === $feed_img_tag ) {
 						$img_title = pathinfo( basename( $image_source_url ), PATHINFO_FILENAME );
@@ -2841,7 +2841,7 @@ class Feedzy_Rss_Feeds_Import {
 			);
 
 			if ( ! empty( $import_featured_img ) && 'attachment' !== $import_post_type ) {
-				$image_source_url = $this->get_featured_image_url( $item, $item_obj, $import_featured_img, $job->ID, $source );
+				$image_source_url = $this->get_featured_image_url( $item, $item_obj, $import_featured_img, $job->ID, $source, $import_post_type );
 				$img_success      = '' !== $image_source_url;
 				$img_title        = $image_source_url === $import_featured_img ? pathinfo( basename( $image_source_url ), PATHINFO_FILENAME ) : $item['item_title'];
 
@@ -3081,10 +3081,11 @@ class Feedzy_Rss_Feeds_Import {
 	 * @param string               $import_featured_img The featured image template of the import.
 	 * @param int                  $job_id              The import job ID, or 0 when previewing without a job.
 	 * @param string               $source              The feed source of the job.
+	 * @param string               $post_type           The post type the import creates.
 	 *
-	 * @return string Image URL, or an empty string when none is found.
+	 * @return string Image URL or base64 image, or an empty string when none is found.
 	 */
-	public function get_import_image_url( array $item, array $item_obj, string $import_content, string $import_featured_img, int $job_id, string $source ): string {
+	public function get_import_image_url( array $item, array $item_obj, string $import_content, string $import_featured_img, int $job_id, string $source, string $post_type ): string {
 		if ( self::uses_item_image( $import_content, $import_featured_img ) ) {
 			$item = $this->add_article_image( $item, $job_id, $source );
 		}
@@ -3092,7 +3093,7 @@ class Feedzy_Rss_Feeds_Import {
 		if ( '' === $import_featured_img ) {
 			return (string) $item['item_img_path'];
 		}
-		return $this->get_featured_image_url( $item, $item_obj, $import_featured_img, $job_id, $source );
+		return $this->get_featured_image_url( $item, $item_obj, $import_featured_img, $job_id, $source, $post_type );
 	}
 
 	/**
@@ -3123,10 +3124,11 @@ class Feedzy_Rss_Feeds_Import {
 	 * @param string               $import_featured_img The featured image template of the import.
 	 * @param int                  $job_id              The import job ID, or 0 when previewing without a job.
 	 * @param string               $source              The feed source of the job.
+	 * @param string               $post_type           The post type the import creates.
 	 *
-	 * @return string Image URL, or an empty string when none is found.
+	 * @return string Image URL or base64 image, or an empty string when none is found.
 	 */
-	private function get_featured_image_url( array $item, array $item_obj, string $import_featured_img, int $job_id, string $source ): string {
+	private function get_featured_image_url( array $item, array $item_obj, string $import_featured_img, int $job_id, string $source, string $post_type ): string {
 		// Chained actions start from the item image.
 		$image_tag = false === strpos( $import_featured_img, '[[{"value":' ) ? $import_featured_img : '[#item_image]';
 		$image_url = '';
@@ -3135,7 +3137,8 @@ class Feedzy_Rss_Feeds_Import {
 			$image_url = empty( $item['item_img_path'] ) ? '' : str_replace( '[#item_image]', $item['item_img_path'], $image_tag );
 		} elseif ( false !== strpos( $image_tag, '[#item_custom' ) ) {
 			$image_url = $this->get_custom_tag_image_url( $image_tag, $item_obj );
-		} elseif ( wp_http_validate_url( $image_tag ) ) {
+		} elseif ( 'attachment' === $post_type || wp_http_validate_url( $image_tag ) ) {
+			// An attachment import also accepts a fixed base64 image.
 			$image_url = $image_tag;
 		}
 
@@ -3465,7 +3468,7 @@ class Feedzy_Rss_Feeds_Import {
 	 *
 	 * @return bool True when the source appears to be base64 image data.
 	 */
-	private function is_base64_image( $img_source ) {
+	public function is_base64_image( $img_source ) {
 		$img_source = trim( $img_source );
 
 		if ( 0 === strpos( $img_source, 'data:image/' ) ) {

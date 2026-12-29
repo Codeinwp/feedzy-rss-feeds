@@ -240,7 +240,8 @@ class Feedzy_Rss_Feeds_Ability_Dry_Run_Import extends Feedzy_Rss_Feeds_Ability {
 			if ( 'import' === $decision ) {
 				++$summary['would_import'];
 				$original_item = $original_items[ $item['item_unique_hash'] ] ?? $item;
-				$row['image']  = esc_url_raw( $importer->get_import_image_url( $item, $original_item, $import_content, $featured_img, $job_id, $source ) );
+				$image         = $importer->get_import_image_url( $item, $original_item, $import_content, $featured_img, $job_id, $source, $post_type );
+				$row['image']  = $importer->is_base64_image( $image ) ? '[base64 data]' : esc_url_raw( $image );
 			}
 
 			$row['decision'] = $decision;

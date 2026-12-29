@@ -10,6 +10,7 @@ class Test_Import_Article_Image extends WP_Ajax_UnitTestCase {
 	private const FEED_IMAGE    = 'https://example.org/images/feed.png';
 	private const SERVICE_IMAGE = 'https://example.org/images/service.png';
 	private const CONTENT_IMAGE = 'https://example.org/images/content.png';
+	private const BASE64_IMAGE  = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
 	private const SERVICE_URL   = 'https://image-service.invalid/item/image/';
 
 	/**
@@ -328,6 +329,39 @@ class Test_Import_Article_Image extends WP_Ajax_UnitTestCase {
 		$this->assertSame( 4 * $service_requests, $this->count_service_requests() );
 	}
 
+	public function test_attachment_import_and_previews_keep_a_fixed_base64_image(): void {
+		$this->define_service();
+		$this->service_answer = $this->service_json( self::SERVICE_IMAGE );
+		$import_id            = $this->create_import();
+		update_post_meta( $import_id, 'import_post_featured_img', self::BASE64_IMAGE );
+		update_post_meta( $import_id, 'import_post_type', 'attachment' );
+		update_post_meta( $import_id, 'import_post_title', 'Attachment [#item_title]' );
+
+		$this->assertSame( array( '[base64 data]' ), $this->dry_run_images( array( 'job_id' => $import_id ) ) );
+		$output = $this->preview( self::BASE64_IMAGE, '[#item_content]', 'attachment' );
+		$this->assertStringContainsString( 'dashicons-yes pass"></i>Image', $output );
+
+		$attachment_id = $this->run_import( $import_id );
+
+		$this->assertSame(
+			base64_decode( explode( ',', self::BASE64_IMAGE )[1] ),
+			file_get_contents( (string) get_attached_file( $attachment_id ) )
+		);
+		$this->assert_image_error( $import_id, false );
+		$this->assertSame( 0, $this->count_service_requests() );
+	}
+
+	public function test_post_import_and_ability_replace_an_invalid_fixed_image_with_the_article_image(): void {
+		$this->define_service();
+		$this->service_answer = $this->service_json( self::SERVICE_IMAGE );
+		$import_id            = $this->create_import();
+		update_post_meta( $import_id, 'import_post_featured_img', 'placeholder' );
+
+		$this->assertSame( array( self::SERVICE_IMAGE ), $this->dry_run_images( array( 'job_id' => $import_id ) ) );
+		$this->assertTrue( has_post_thumbnail( $this->run_import( $import_id ) ) );
+		$this->assertContains( self::SERVICE_IMAGE, $this->requests );
+	}
+
 	public function test_previews_read_a_custom_tag_from_the_original_item(): void {
 		$this->define_service();
 		$this->service_answer = '{"url":""}';
@@ -556,7 +590,7 @@ class Test_Import_Article_Image extends WP_Ajax_UnitTestCase {
 	/**
 	 * Preview the import from its edit screen and return the markup.
 	 */
-	private function preview( string $featured_img = '[#item_image]', string $content = '[#item_content]' ): string {
+	private function preview( string $featured_img = '[#item_image]', string $content = '[#item_content]', string $post_type = 'post' ): string {
 		// sanitize_url() prefixes the first field with http://, so the import data comes second.
 		$fields = array(
 			'post_title'       => 'Article image import',
@@ -564,6 +598,7 @@ class Test_Import_Article_Image extends WP_Ajax_UnitTestCase {
 				'source'                   => $this->feed_url,
 				'import_post_content'      => $content,
 				'import_post_featured_img' => $featured_img,
+				'import_post_type'         => $post_type,
 			),
 		);
 
