@@ -155,10 +155,11 @@ class Feedzy_Rss_Feeds_Ability_Dry_Run_Import extends Feedzy_Rss_Feeds_Ability {
 			$options = apply_filters( 'feedzy_shortcode_options', $options, $job );
 		}
 
-		$admin              = Feedzy_Rss_Feeds::instance()->get_admin();
-		$options            = $admin->sanitize_attr( $options, $source );
-		$options['max']     = 50;
-		$options['__jobID'] = $job_id;
+		$admin               = Feedzy_Rss_Feeds::instance()->get_admin();
+		$options             = $admin->sanitize_attr( $options, $source );
+		$options['max']      = 50;
+		$options['__jobID']  = $job_id;
+		$options['_dryrun_'] = 'yes';
 
 		$importer       = new Feedzy_Rss_Feeds_Import( Feedzy_Rss_Feeds::get_plugin_name(), Feedzy_Rss_Feeds::get_version() );
 		$import_content = $job ? (string) get_post_meta( $job_id, 'import_post_content', true ) : '[#item_content]';

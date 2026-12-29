@@ -2321,13 +2321,11 @@ abstract class Feedzy_Rss_Feeds_Admin_Abstract {
 		$the_thumbnail = html_entity_decode( $the_thumbnail, ENT_QUOTES, 'UTF-8' );
 
 		if ( is_array( $sc ) && ! empty( $sc ) ) {
-			if ( isset( $sc['_dryrun_'] ) && 'yes' === $sc['_dryrun_'] ) {
-				return $the_thumbnail;
-			}
-	
-			// Import jobs (__jobID set) skip the display fallback image: it cannot be sideloaded (SVG); imports use the default_thumbnail_id setting instead.
+			$is_dry_run = isset( $sc['_dryrun_'] ) && 'yes' === $sc['_dryrun_'];
+
+			// Import jobs (__jobID set) and their dry runs skip the display fallback image: it cannot be sideloaded (SVG); imports use the default_thumbnail_id setting instead.
 			// Normalizing validates every feed URL, a DNS lookup each, so only do it when the fallback is needed.
-			if ( empty( $the_thumbnail ) && ( ! defined( 'REST_REQUEST' ) || ! REST_REQUEST ) && ! empty( $sc['feeds'] ) && empty( $sc['__jobID'] ) ) {
+			if ( ! $is_dry_run && empty( $the_thumbnail ) && ( ! defined( 'REST_REQUEST' ) || ! REST_REQUEST ) && ! empty( $sc['feeds'] ) && empty( $sc['__jobID'] ) ) {
 				$the_thumbnail = apply_filters( 'feedzy_default_image', $sc['default'], $this->normalize_urls( $sc['feeds'] ) );
 			}
 		}

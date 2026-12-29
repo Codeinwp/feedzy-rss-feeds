@@ -246,11 +246,62 @@ class Test_Import_Article_Image extends WP_Ajax_UnitTestCase {
 
 		$import_id = $this->create_import();
 		update_post_meta( $import_id, 'import_post_content', '[#item_image][#item_content]' );
+		update_post_meta( $import_id, 'import_post_featured_img', '' );
 		$post_id = $this->run_import( $import_id );
 
 		$this->assertStringContainsString( 'src="' . self::SERVICE_IMAGE . '"', get_post( $post_id )->post_content );
-		$this->assertTrue( has_post_thumbnail( $post_id ) );
+		$this->assertFalse( has_post_thumbnail( $post_id ) );
 		$this->assertSame( 1, $this->count_service_requests() );
+
+		// An import that uses the image in neither template does not ask the service.
+		$import_id = $this->create_import();
+		update_post_meta( $import_id, 'import_post_featured_img', '' );
+		$this->run_import( $import_id );
+
+		$this->assertSame( 1, $this->count_service_requests() );
+	}
+
+	public function test_import_and_every_preview_use_the_article_image(): void {
+		$this->define_service();
+		$this->service_answer = $this->service_json( self::SERVICE_IMAGE );
+		$import_id            = $this->create_import();
+
+		$this->assertSame( array( self::SERVICE_IMAGE ), $this->dry_run_images( array( 'job_id' => $import_id ) ) );
+		$this->assertSame( array( self::SERVICE_IMAGE ), $this->dry_run_images( array( 'source' => $this->feed_url ) ) );
+		$this->assertStringNotContainsString( 'Unable to find image', $this->preview() );
+		$this->assertSame( 3, $this->count_service_requests() );
+
+		$this->assertTrue( has_post_thumbnail( $this->run_import( $import_id ) ) );
+		$this->assertContains( self::SERVICE_IMAGE, $this->requests );
+	}
+
+	public function test_import_and_every_preview_report_a_missing_image(): void {
+		$this->define_service();
+		$this->service_answer = '{"url":""}';
+		$import_id            = $this->create_import();
+
+		$this->assertSame( array( '' ), $this->dry_run_images( array( 'job_id' => $import_id ) ) );
+		$this->assertSame( array( '' ), $this->dry_run_images( array( 'source' => $this->feed_url ) ) );
+		$this->assertStringContainsString( 'Unable to find image', $this->preview() );
+
+		$this->assertFalse( has_post_thumbnail( $this->run_import( $import_id ) ) );
+	}
+
+	public function test_previews_use_the_image_set_by_the_retrieve_image_filter(): void {
+		$this->define_service();
+		$filter = static function (): string {
+			return self::FEED_IMAGE;
+		};
+		add_filter( 'feedzy_retrieve_image', $filter );
+
+		try {
+			$this->assertSame( array( self::FEED_IMAGE ), $this->dry_run_images( array( 'source' => $this->feed_url ) ) );
+			$this->assertStringNotContainsString( 'Unable to find image', $this->preview() );
+		} finally {
+			remove_filter( 'feedzy_retrieve_image', $filter );
+		}
+
+		$this->assertSame( 0, $this->count_service_requests() );
 	}
 
 	/**
@@ -306,14 +357,7 @@ class Test_Import_Article_Image extends WP_Ajax_UnitTestCase {
 		$this->service_answer = $this->service_json( $service_image );
 		$this->full_content   = $content;
 
-		$result = wp_get_ability( 'feedzy/dry-run-import' )->execute(
-			array(
-				'job_id'       => $this->create_import(),
-				'include_html' => false,
-			)
-		);
-
-		$this->assertSame( array( $expected ), wp_list_pluck( $result['data']['items'], 'image' ) );
+		$this->assertSame( array( $expected ), $this->dry_run_images( array( 'job_id' => $this->create_import() ) ) );
 		$this->assertNotContains( $expected, $this->requests );
 	}
 
@@ -462,6 +506,21 @@ class Test_Import_Article_Image extends WP_Ajax_UnitTestCase {
 		}
 
 		return json_decode( $this->_last_response, true )['data']['output'];
+	}
+
+	/**
+	 * Run the dry-run ability and return the image it reports for each item.
+	 *
+	 * @param array{job_id: int}|array{source: string} $input Import to dry run.
+	 *
+	 * @return list<string>
+	 */
+	private function dry_run_images( array $input ): array {
+		$result = wp_get_ability( 'feedzy/dry-run-import' )->execute( $input + array( 'include_html' => false ) );
+
+		$this->assertNotWPError( $result );
+		$this->assertTrue( $result['success'], (string) wp_json_encode( $result ) );
+		return wp_list_pluck( $result['data']['items'], 'image' );
 	}
 
 	private function count_service_requests(): int {
