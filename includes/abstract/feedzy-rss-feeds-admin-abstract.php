@@ -2434,7 +2434,7 @@ abstract class Feedzy_Rss_Feeds_Admin_Abstract {
 	 * @return  string
 	 */
 	public function feedzy_scrape_image( $img_html, $link = '' ) {
-		$pattern = '/< *img[^>]*src *= *["\']?([^"\'>]+)/';
+		$pattern = '/< *img[^>]*src *= *["\']?([^"\'>]+)/i';
 		$match   = $link;
 		preg_match( $pattern, $img_html, $link );
 		if ( ! empty( $link ) && isset( $link[1] ) ) {

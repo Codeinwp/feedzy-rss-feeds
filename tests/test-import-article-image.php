@@ -1,11 +1,11 @@
 <?php
 /**
- * Featured images taken from the source article when the feed item has none.
+ * Images taken from the source article when the feed item has none.
  *
  * @package feedzy-rss-feeds
  */
 
-class Test_Import_Article_Image extends WP_UnitTestCase {
+class Test_Import_Article_Image extends WP_Ajax_UnitTestCase {
 
 	private const FEED_IMAGE    = 'https://example.org/images/feed.png';
 	private const SERVICE_IMAGE = 'https://example.org/images/service.png';
@@ -34,11 +34,11 @@ class Test_Import_Article_Image extends WP_UnitTestCase {
 	private $full_content = null;
 
 	/**
-	 * Description of the feed item.
+	 * Whether the feed also has an item with its own image.
 	 *
-	 * @var string
+	 * @var bool
 	 */
-	private $description = 'Summary only.';
+	private $has_illustrated_item = false;
 
 	/**
 	 * Requested URLs, in order.
@@ -80,8 +80,9 @@ class Test_Import_Article_Image extends WP_UnitTestCase {
 		$this->requests[] = $url;
 
 		if ( $this->feed_url === $url ) {
-			$type = 'application/rss+xml; charset=UTF-8';
-			$body = '<?xml version="1.0"?><rss version="2.0"><channel><title>Feed</title><link>https://example.org</link><description>Feed</description><item><title>Article image item</title><link>https://example.org/article</link><description><![CDATA[' . $this->description . ']]></description><pubDate>Mon, 01 Jan 2024 10:00:00 +0000</pubDate></item></channel></rss>';
+			$type        = 'application/rss+xml; charset=UTF-8';
+			$illustrated = $this->has_illustrated_item ? '<item><title>Illustrated item</title><link>https://example.org/illustrated</link><description><![CDATA[<img src="' . self::FEED_IMAGE . '">]]></description><pubDate>Mon, 01 Jan 2024 09:00:00 +0000</pubDate></item>' : '';
+			$body        = '<?xml version="1.0"?><rss version="2.0"><channel><title>Feed</title><link>https://example.org</link><description>Feed</description><item><title>Article image item</title><link>https://example.org/article</link><description>Summary only.</description><pubDate>Mon, 01 Jan 2024 10:00:00 +0000</pubDate></item>' . $illustrated . '</channel></rss>';
 		} elseif ( self::SERVICE_URL === $url ) {
 			if ( is_wp_error( $this->service_answer ) ) {
 				return $this->service_answer;
@@ -126,21 +127,17 @@ class Test_Import_Article_Image extends WP_UnitTestCase {
 	}
 
 	/**
-	 * Without Pro the service URL is not defined, on a manual run or on cron.
+	 * Without Pro the service URL is not defined.
 	 *
 	 * Runs first: the constant cannot be removed once another test defines it.
 	 */
-	public function test_import_without_image_service_completes(): void {
+	public function test_import_without_image_service_uses_full_content_image(): void {
 		if ( defined( 'FEEDZY_PRO_FETCH_ITEM_IMG_URL' ) ) {
 			$this->markTestSkipped( 'The image service is available.' );
 		}
-		add_filter( 'wp_doing_cron', '__return_true' );
+		$this->full_content = '<img src="' . self::CONTENT_IMAGE . '">';
 
-		$import_id = $this->create_import();
-		$post_id   = $this->run_import( $import_id );
-
-		$this->assertFalse( has_post_thumbnail( $post_id ) );
-		$this->assert_image_error( $import_id, true );
+		$this->assertTrue( has_post_thumbnail( $this->run_import( $this->create_import() ) ) );
 	}
 
 	public function test_manual_import_uses_service_image(): void {
@@ -157,9 +154,20 @@ class Test_Import_Article_Image extends WP_UnitTestCase {
 		$this->assert_image_error( $import_id, false );
 	}
 
-	public function test_scheduled_import_uses_service_image(): void {
+	public function test_scheduled_import_falls_back_to_full_content_image(): void {
+		$this->define_service();
 		add_filter( 'wp_doing_cron', '__return_true' );
-		$this->test_manual_import_uses_service_image();
+		$this->service_answer = '{"url":""}';
+		$this->full_content   = '<img src="' . self::CONTENT_IMAGE . '">';
+
+		$import_id = $this->create_import();
+		$import    = new Feedzy_Rss_Feeds_Import( 'feedzy-rss-feeds', Feedzy_Rss_Feeds::get_version() );
+		$import->run_cron( 100, $import_id );
+
+		$posts = $this->get_imported_posts( $import_id );
+		$this->assertCount( 1, $posts );
+		$this->assertTrue( has_post_thumbnail( $posts[0] ) );
+		$this->assertContains( self::SERVICE_URL, $this->requests );
 	}
 
 	/**
@@ -197,18 +205,116 @@ class Test_Import_Article_Image extends WP_UnitTestCase {
 		$this->assert_image_error( $import_id, false );
 	}
 
-	public function test_feed_image_is_used_without_asking_the_service(): void {
+	public function test_uppercase_image_markup_in_full_content_is_used(): void {
 		$this->define_service();
-		$this->description    = '<img src="' . self::FEED_IMAGE . '">';
-		$this->service_answer = $this->service_json( self::SERVICE_IMAGE );
-		$this->full_content   = '<img src="' . self::CONTENT_IMAGE . '">';
+		$this->service_answer = '{"url":""}';
+		$this->full_content   = '<IMG ALT="Photo" SRC="' . self::CONTENT_IMAGE . '">';
 
-		$post_id = $this->run_import( $this->create_import() );
+		$this->assertTrue( has_post_thumbnail( $this->run_import( $this->create_import() ) ) );
+		$this->assertContains( self::CONTENT_IMAGE, $this->requests );
+	}
 
-		$this->assertTrue( has_post_thumbnail( $post_id ) );
+	public function test_service_is_asked_only_for_the_item_without_feed_image(): void {
+		$this->define_service();
+		$this->has_illustrated_item = true;
+		$this->service_answer       = $this->service_json( self::SERVICE_IMAGE );
+
+		$import_id = $this->create_import();
+		$this->run_import( $import_id, 2 );
+
+		$this->assertSame( 1, $this->count_service_requests() );
 		$this->assertContains( self::FEED_IMAGE, $this->requests );
-		$this->assertNotContains( self::SERVICE_URL, $this->requests );
-		$this->assertNotContains( self::CONTENT_IMAGE, $this->requests );
+		$this->assertContains( self::SERVICE_IMAGE, $this->requests );
+	}
+
+	public function test_attachment_import_uses_article_image(): void {
+		$this->define_service();
+		$this->service_answer = $this->service_json( self::SERVICE_IMAGE );
+
+		$import_id = $this->create_import();
+		update_post_meta( $import_id, 'import_post_type', 'attachment' );
+		$attachment_id = $this->run_import( $import_id );
+
+		$this->assertTrue( wp_attachment_is_image( $attachment_id ) );
+		$this->assertSame( 1, $this->count_service_requests() );
+		$this->assert_image_error( $import_id, false );
+	}
+
+	public function test_content_template_uses_article_image(): void {
+		$this->define_service();
+		$this->service_answer = $this->service_json( self::SERVICE_IMAGE );
+
+		$import_id = $this->create_import();
+		update_post_meta( $import_id, 'import_post_content', '[#item_image][#item_content]' );
+		$post_id = $this->run_import( $import_id );
+
+		$this->assertStringContainsString( 'src="' . self::SERVICE_IMAGE . '"', get_post( $post_id )->post_content );
+		$this->assertTrue( has_post_thumbnail( $post_id ) );
+		$this->assertSame( 1, $this->count_service_requests() );
+	}
+
+	/**
+	 * Preview answers for an item without a feed image.
+	 *
+	 * @return array<string, array{string, string, string}>
+	 */
+	public function preview_images(): array {
+		return array(
+			'service image'      => array( self::SERVICE_IMAGE, '', self::SERVICE_IMAGE ),
+			'full content image' => array( '', '<img src="' . self::CONTENT_IMAGE . '">', self::CONTENT_IMAGE ),
+		);
+	}
+
+	/**
+	 * @dataProvider preview_images
+	 *
+	 * @param string $service_image Image known to the service.
+	 * @param string $content       Extracted article content.
+	 */
+	public function test_preview_finds_article_image( string $service_image, string $content ): void {
+		$this->define_service();
+		$this->service_answer = $this->service_json( $service_image );
+		$this->full_content   = $content;
+
+		$output = $this->preview();
+
+		$this->assertStringContainsString( 'Article image item', $output );
+		$this->assertStringContainsString( 'dashicons-yes pass"></i>Image', $output );
+		$this->assertStringNotContainsString( 'Unable to find image', $output );
+	}
+
+	public function test_preview_reports_items_without_any_image(): void {
+		$this->define_service();
+		$this->has_illustrated_item = true;
+		$this->service_answer       = '{"url":""}';
+
+		$output = $this->preview();
+
+		$this->assertSame( 1, substr_count( $output, 'Unable to find image' ) );
+		$this->assertSame( 1, $this->count_service_requests() );
+	}
+
+	/**
+	 * @dataProvider preview_images
+	 *
+	 * @param string $service_image Image known to the service.
+	 * @param string $content       Extracted article content.
+	 * @param string $expected      Image the import would use.
+	 */
+	public function test_dry_run_ability_reports_article_image( string $service_image, string $content, string $expected ): void {
+		$this->define_service();
+		$this->service_answer = $this->service_json( $service_image );
+		$this->full_content   = $content;
+
+		$result = wp_get_ability( 'feedzy/dry-run-import' )->execute(
+			array(
+				'job_id'       => $this->create_import(),
+				'include_html' => false,
+			)
+		);
+
+		$this->assertSame( array( $expected ), wp_list_pluck( $result['data']['items'], 'image' ) );
+		$this->assertNotContains( $expected, $this->requests );
 	}
 
 	/**
@@ -240,6 +346,7 @@ class Test_Import_Article_Image extends WP_UnitTestCase {
 		$post_id   = $this->run_import( $import_id );
 
 		$this->assertFalse( has_post_thumbnail( $post_id ) );
+		$this->assertSame( 1, $this->count_service_requests() );
 		$this->assert_image_error( $import_id, true );
 	}
 
@@ -295,17 +402,70 @@ class Test_Import_Article_Image extends WP_UnitTestCase {
 	}
 
 	/**
-	 * Run the import and return the imported post.
+	 * Run the import manually and return the first imported post.
 	 */
-	private function run_import( int $import_id ): int {
+	private function run_import( int $import_id, int $expected_count = 1 ): int {
 		$import = new Feedzy_Rss_Feeds_Import( 'feedzy-rss-feeds', Feedzy_Rss_Feeds::get_version() );
 		$method = new ReflectionMethod( $import, 'run_job' );
 		$method->setAccessible( true );
-		$this->assertSame( 1, $method->invoke( $import, get_post( $import_id ), 100 ) );
+		$this->assertSame( $expected_count, $method->invoke( $import, get_post( $import_id ), 100 ) );
 
-		$posts = get_posts( array( 'meta_key' => 'feedzy_job', 'meta_value' => $import_id, 'fields' => 'ids' ) );
-		$this->assertCount( 1, $posts );
+		$posts = $this->get_imported_posts( $import_id );
+		$this->assertCount( $expected_count, $posts );
 		return $posts[0];
+	}
+
+	/**
+	 * @return list<int>
+	 */
+	private function get_imported_posts( int $import_id ): array {
+		return get_posts(
+			array(
+				'post_type'   => array( 'post', 'attachment' ),
+				'post_status' => 'any',
+				'meta_key'    => 'feedzy_job',
+				'meta_value'  => $import_id,
+				'fields'      => 'ids',
+			)
+		);
+	}
+
+	/**
+	 * Preview the import from its edit screen and return the markup.
+	 */
+	private function preview(): string {
+		// sanitize_url() prefixes the first field with http://, so the import data comes second.
+		$fields = array(
+			'post_title'       => 'Article image import',
+			'feedzy_meta_data' => array(
+				'source'                   => $this->feed_url,
+				'import_post_content'      => '[#item_content]',
+				'import_post_featured_img' => '[#item_image]',
+			),
+		);
+
+		$_POST['security']    = wp_create_nonce( FEEDZY_BASEFILE );
+		$_POST['fields']      = http_build_query( $fields );
+		$_REQUEST['security'] = $_POST['security'];
+
+		$import = new Feedzy_Rss_Feeds_Import( 'feedzy-rss-feeds', Feedzy_Rss_Feeds::get_version() );
+		$method = new ReflectionMethod( $import, 'dry_run' );
+		$method->setAccessible( true );
+
+		// The ajax die handler collects the response from the output buffer.
+		ob_start();
+		try {
+			$method->invoke( $import );
+			ob_end_clean();
+		} catch ( WPAjaxDieContinueException $e ) {
+			// wp_send_json_success() ends the request; the response is in _last_response.
+		}
+
+		return json_decode( $this->_last_response, true )['data']['output'];
+	}
+
+	private function count_service_requests(): int {
+		return count( array_keys( $this->requests, self::SERVICE_URL, true ) );
 	}
 
 	private function assert_image_error( int $import_id, bool $expected ): void {

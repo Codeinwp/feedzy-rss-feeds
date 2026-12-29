@@ -162,6 +162,7 @@ class Feedzy_Rss_Feeds_Ability_Dry_Run_Import extends Feedzy_Rss_Feeds_Ability {
 
 		$importer       = new Feedzy_Rss_Feeds_Import( Feedzy_Rss_Feeds::get_plugin_name(), Feedzy_Rss_Feeds::get_version() );
 		$import_content = $job ? (string) get_post_meta( $job_id, 'import_post_content', true ) : '[#item_content]';
+		$featured_img   = $job ? (string) get_post_meta( $job_id, 'import_post_featured_img', true ) : '[#item_image]';
 
 		$matching = $importer->get_job_feed( $options, $import_content );
 		if ( is_wp_error( $matching ) ) {
@@ -235,6 +236,9 @@ class Feedzy_Rss_Feeds_Ability_Dry_Run_Import extends Feedzy_Rss_Feeds_Ability {
 
 			if ( 'import' === $decision ) {
 				++$summary['would_import'];
+				if ( '' === $row['image'] && Feedzy_Rss_Feeds_Import::uses_item_image( $import_content, $featured_img ) ) {
+					$row['image'] = esc_url_raw( $importer->get_article_image_url( $item, $job_id, $source ) );
+				}
 			}
 
 			$row['decision'] = $decision;

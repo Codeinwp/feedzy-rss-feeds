@@ -1685,8 +1685,18 @@ class Feedzy_Rss_Feeds_Import {
 		if ( $this->feedzy_is_business() && isset( $feedzy_meta_data['import_post_content'] ) && strpos( $feedzy_meta_data['import_post_content'], 'full_content' ) !== false ) {
 			$tags[] = 'item_full_content';
 		}
-		if ( ( isset( $feedzy_meta_data['import_post_content'] ) && strpos( $feedzy_meta_data['import_post_content'], 'item_image' ) !== false ) || ( isset( $feedzy_meta_data['import_post_featured_img'] ) && strpos( $feedzy_meta_data['import_post_featured_img'], 'item_image' ) !== false ) ) {
+		$add_article_image = null;
+		if ( self::uses_item_image( $feedzy_meta_data['import_post_content'] ?? '', $feedzy_meta_data['import_post_featured_img'] ?? '' ) ) {
 			$tags[] = 'item_image';
+
+			$add_article_image = function ( $item ) use ( $feedzy_meta_data ) {
+				if ( empty( $item['item_img_path'] ) ) {
+					$item['item_img_path'] = $this->get_article_image_url( $item, 0, $feedzy_meta_data['source'] );
+				}
+				return $item;
+			};
+			// Runs after Pro adds the full content at 999.
+			add_filter( 'feedzy_item_filter', $add_article_image, 1000 );
 		}
 
 		// preview in the order the import would use, not SimplePie's newest-first default.
@@ -1696,7 +1706,7 @@ class Feedzy_Rss_Feeds_Import {
 		}
 
 		$shortcode = sprintf(
-			'feedzy-rss feeds="%s" max="%d" feed_title=no meta=no summary=no thumb=no error_empty="%s" keywords_inc="%s" _dry_run_tags_="%s" _dryrun_="yes" sort="%s"',
+			'feedzy-rss feeds="%s" max="%d" feed_title=no meta=no summary=no thumb=auto error_empty="%s" keywords_inc="%s" _dry_run_tags_="%s" _dryrun_="yes" sort="%s"',
 			$feedzy_meta_data['source'],
 			isset( $feedzy_meta_data['import_feed_limit'] ) ? absint( $feedzy_meta_data['import_feed_limit'] ) : 5,
 			'', // should be empty.
@@ -1738,6 +1748,9 @@ class Feedzy_Rss_Feeds_Import {
 
 		if ( $keep_feed_order ) {
 			remove_filter( 'feedzy_get_feed_array', $keep_feed_order, 9 );
+		}
+		if ( $add_article_image ) {
+			remove_filter( 'feedzy_item_filter', $add_article_image, 1000 );
 		}
 
 		wp_send_json_success( array( 'output' => $output ) );
@@ -2159,6 +2172,7 @@ class Feedzy_Rss_Feeds_Import {
 		$items_found      = array();
 		$found_duplicates = array();
 		$result_count     = count( $result );
+		$uses_item_image  = self::uses_item_image( (string) $import_content, (string) $import_featured_img );
 
 		foreach ( $result as $key => $item ) {
 			Feedzy_Rss_Feeds_Log::debug(
@@ -2243,6 +2257,12 @@ class Feedzy_Rss_Feeds_Import {
 				++$index;
 				$duplicates[ $item['item_url'] ] = $item['item_title'];
 				continue;
+			}
+
+			$article_image_url = null;
+			if ( $uses_item_image && empty( $item['item_img_path'] ) ) {
+				$article_image_url     = $this->get_article_image_url( $item, $job->ID, $source );
+				$item['item_img_path'] = $article_image_url;
 			}
 
 			$author = '';
@@ -2905,7 +2925,7 @@ class Feedzy_Rss_Feeds_Import {
 				}
 
 				if ( empty( $image_source_url ) ) {
-					$image_source_url = $this->get_article_image_url( $item, $job->ID, $source );
+					$image_source_url = $article_image_url ?? $this->get_article_image_url( $item, $job->ID, $source );
 				}
 
 				$has_fz_image_action = false !== strpos( $import_featured_img, 'fz_image' );
@@ -3124,15 +3144,27 @@ class Feedzy_Rss_Feeds_Import {
 	}
 
 	/**
+	 * Check whether an import places the item image in the content or uses it as the featured image.
+	 *
+	 * @param string $import_content      The content template of the import.
+	 * @param string $import_featured_img The featured image template of the import.
+	 *
+	 * @return bool
+	 */
+	public static function uses_item_image( string $import_content, string $import_featured_img ): bool {
+		return false !== strpos( $import_content . $import_featured_img, 'item_image' );
+	}
+
+	/**
 	 * Get the image of the source article, for a feed item that has none.
 	 *
 	 * @param array<string, mixed> $item   The feed item.
-	 * @param int                  $job_id The import job ID.
+	 * @param int                  $job_id The import job ID, or 0 when previewing without a job.
 	 * @param string               $source The feed source of the job.
 	 *
 	 * @return string Image URL, or an empty string when none is found.
 	 */
-	private function get_article_image_url( array $item, int $job_id, string $source ): string {
+	public function get_article_image_url( array $item, int $job_id, string $source ): string {
 		$image_url = $this->fetch_article_image_url( (string) $item['item_url'], $job_id, $source );
 		if ( '' !== $image_url || empty( $item['item_full_content'] ) ) {
 			return $image_url;
@@ -3149,7 +3181,7 @@ class Feedzy_Rss_Feeds_Import {
 	 * Ask the Pro image service for the image of an article.
 	 *
 	 * @param string $item_url The article URL.
-	 * @param int    $job_id   The import job ID.
+	 * @param int    $job_id   The import job ID, or 0 when previewing without a job.
 	 * @param string $source   The feed source of the job.
 	 *
 	 * @return string Image URL, or an empty string when Pro is missing or the service has no image.
