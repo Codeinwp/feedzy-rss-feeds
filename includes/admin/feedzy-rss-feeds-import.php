@@ -2904,66 +2904,8 @@ class Feedzy_Rss_Feeds_Import {
 					$img_title        = pathinfo( basename( $image_source_url ), PATHINFO_FILENAME );
 				}
 
-				// Fetch image from graby.
-				if ( empty( $image_source_url ) && ( wp_doing_cron() && defined( 'FEEDZY_PRO_FETCH_ITEM_IMG_URL' ) ) ) {
-					// if license does not exist, use the site url
-					// this should obviously never happen unless on dev instances.
-					$license = apply_filters( 'product_feedzy_license_key', sprintf( 'n/a - %s', get_site_url() ) );
-
-					$response = wp_remote_post(
-						FEEDZY_PRO_FETCH_ITEM_IMG_URL,
-						apply_filters(
-							'feedzy_fetch_item_image',
-							array(
-								// phpcs:ignore WordPressVIPMinimum.Performance.RemoteRequestTimeout.timeout_timeout
-								'timeout' => 100,
-								'body'    => array_merge(
-									array(
-										'item_url' => $item['item_url'],
-										'license'  => $license,
-										'site_url' => get_site_url(),
-									)
-								),
-							)
-						)
-					);
-
-					Feedzy_Rss_Feeds_Log::debug(
-						sprintf( 'Fetching image from Graby for item %1$s with URL %2$s', $item['item_url'], FEEDZY_PRO_FETCH_ITEM_IMG_URL ),
-						array(
-							'job_id'   => $job->ID,
-							'response' => $response,
-						)
-					);
-
-					if ( ! is_wp_error( $response ) ) {
-						$body = wp_remote_retrieve_body( $response );
-						if ( ! is_wp_error( $body ) ) {
-							$response_data = json_decode( $body, true );
-							if ( isset( $response_data['url'] ) ) {
-								$image_source_url = $response_data['url'];
-
-								Feedzy_Rss_Feeds_Log::debug(
-									sprintf( 'Fetched image from Graby for item %1$s with URL %2$s', $item['item_url'], $image_source_url ),
-									array(
-										'job_id'           => $job->ID,
-										'image_source_url' => $image_source_url,
-									)
-								);
-							}
-						}
-					} else {
-						Feedzy_Rss_Feeds_Log::error(
-							// translators: %1$s is the item URL, %2$s is the error message.
-							sprintf( __( 'Error fetching image from Graby for item "%1$s": %2$s', 'feedzy-rss-feeds' ), $item['item_url'], $response->get_error_message() ),
-							array(
-								'job_id'   => $job->ID,
-								'response' => $response,
-								'item_url' => $item['item_url'],
-								'source'   => $source,
-							)
-						);
-					}
+				if ( empty( $image_source_url ) ) {
+					$image_source_url = $this->get_article_image_url( $item, $job->ID, $source );
 				}
 
 				$has_fz_image_action = false !== strpos( $import_featured_img, 'fz_image' );
@@ -2979,6 +2921,7 @@ class Feedzy_Rss_Feeds_Import {
 						if ( 'yes' === $import_item_img_url && ! $this->is_base64_image( $image_source_url ) ) {
 							// Set external image URL.
 							update_post_meta( $new_post_id, 'feedzy_item_external_url', $image_source_url );
+							$img_success = true;
 
 							Feedzy_Rss_Feeds_Log::debug(
 								sprintf( 'Replaced image URL with external URL for post ID %1$s: %2$s', $new_post_id, $image_source_url ),
@@ -3178,6 +3121,101 @@ class Feedzy_Rss_Feeds_Import {
 		}
 
 		return $feed_items;
+	}
+
+	/**
+	 * Get the image of the source article, for a feed item that has none.
+	 *
+	 * @param array<string, mixed> $item   The feed item.
+	 * @param int                  $job_id The import job ID.
+	 * @param string               $source The feed source of the job.
+	 *
+	 * @return string Image URL, or an empty string when none is found.
+	 */
+	private function get_article_image_url( array $item, int $job_id, string $source ): string {
+		$image_url = $this->fetch_article_image_url( (string) $item['item_url'], $job_id, $source );
+		if ( '' !== $image_url || empty( $item['item_full_content'] ) ) {
+			return $image_url;
+		}
+
+		$admin     = Feedzy_Rss_Feeds::instance()->get_admin();
+		$image_url = (string) $admin->feedzy_return_image( $item['item_full_content'] );
+
+		// A relative URL cannot be downloaded.
+		return preg_match( '#^https?://#i', $image_url ) && $admin->is_image_url( $image_url ) ? $image_url : '';
+	}
+
+	/**
+	 * Ask the Pro image service for the image of an article.
+	 *
+	 * @param string $item_url The article URL.
+	 * @param int    $job_id   The import job ID.
+	 * @param string $source   The feed source of the job.
+	 *
+	 * @return string Image URL, or an empty string when Pro is missing or the service has no image.
+	 */
+	private function fetch_article_image_url( string $item_url, int $job_id, string $source ): string {
+		if ( ! defined( 'FEEDZY_PRO_FETCH_ITEM_IMG_URL' ) ) {
+			return '';
+		}
+
+		// if license does not exist, use the site url
+		// this should obviously never happen unless on dev instances.
+		$license = apply_filters( 'product_feedzy_license_key', sprintf( 'n/a - %s', get_site_url() ) );
+
+		$response = wp_remote_post(
+			FEEDZY_PRO_FETCH_ITEM_IMG_URL,
+			apply_filters(
+				'feedzy_fetch_item_image',
+				array(
+					// phpcs:ignore WordPressVIPMinimum.Performance.RemoteRequestTimeout.timeout_timeout
+					'timeout' => 100,
+					'body'    => array(
+						'item_url' => $item_url,
+						'license'  => $license,
+						'site_url' => get_site_url(),
+					),
+				)
+			)
+		);
+
+		Feedzy_Rss_Feeds_Log::debug(
+			sprintf( 'Fetching image from Graby for item %1$s with URL %2$s', $item_url, FEEDZY_PRO_FETCH_ITEM_IMG_URL ),
+			array(
+				'job_id'   => $job_id,
+				'response' => $response,
+			)
+		);
+
+		if ( is_wp_error( $response ) ) {
+			Feedzy_Rss_Feeds_Log::error(
+				// translators: %1$s is the item URL, %2$s is the error message.
+				sprintf( __( 'Error fetching image from Graby for item "%1$s": %2$s', 'feedzy-rss-feeds' ), $item_url, $response->get_error_message() ),
+				array(
+					'job_id'   => $job_id,
+					'response' => $response,
+					'item_url' => $item_url,
+					'source'   => $source,
+				)
+			);
+			return '';
+		}
+
+		$response_data = json_decode( wp_remote_retrieve_body( $response ), true );
+		$image_url     = $response_data['url'] ?? '';
+		if ( ! is_string( $image_url ) || '' === $image_url ) {
+			return '';
+		}
+
+		Feedzy_Rss_Feeds_Log::debug(
+			sprintf( 'Fetched image from Graby for item %1$s with URL %2$s', $item_url, $image_url ),
+			array(
+				'job_id'           => $job_id,
+				'image_source_url' => $image_url,
+			)
+		);
+
+		return $image_url;
 	}
 
 	/**
